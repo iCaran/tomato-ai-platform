@@ -39,14 +39,16 @@ def test_comparison(monkeypatch):
     db.fetchval.return_value = 1
     assert client.post("/api/admin/runs", json=data).status_code == 202
     web.app.state.redis.xadd.assert_awaited_once()
-    db.fetchrow.return_value.update(versions=[1,2], models=[LITE,SMALL], live=1, finished=True)
+    db.fetchrow.return_value.update(versions=[1,2], models=[LITE,SMALL], live=1, finished=True,
+                                   templates=["<first> {x}", "second {x}"])
     db.fetch.return_value = [dict(version=v, model=m, num=1, answer=" yes " if v==1 else "<bad>",
         error=None, ms=42, cost=0.25, held=False) for v in [1,2] for m in [LITE,SMALL]]
     html = client.get(url, auth=admin).text
     assert "100.0%" in html and "&lt;bad&gt;" in html and "Promote v2" in html
     assert "42.0 ms" in html and "₹0.250000" in html
+    assert "&lt;first&gt;" in html and "second {x}" in html
     html = client.get(url, auth=demo).text
-    assert "private" not in html and "Promote" not in html
+    assert "private" not in html and "Promote" not in html and "second {x}" not in html
     assert client.post(url+"/2", auth=admin).status_code == 403
     client.headers["sec-fetch-site"] = "same-origin"
     assert client.post(url+"/2", auth=demo).status_code == 403
@@ -104,3 +106,9 @@ def test_worker_resumes_and_bounds_concurrency(monkeypatch):
         assert "finished=true" in writes[-2].args[0] and "DELETE" in writes[-1].args[0]
 
     asyncio.run(check())
+
+
+def test_worker_recognizes_long_delay():
+    client = AsyncMock()
+    client.post.return_value = httpx.Response(429, headers={"Retry-After": "864"})
+    assert asyncio.run(evals.evaluate(client, "test", SMALL, "hello"))[1] == evals.QUOTA

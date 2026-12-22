@@ -9,6 +9,9 @@ from .control import issue
 from .config import MODELS
 from .prompts import STREAM, render
 
+QUOTA = "HTTP 429 (retry after more than a minute)"
+SKIPPED = "Skipped after quota limit"
+
 
 async def evaluate(client, key, model, text):
     start = perf_counter()
@@ -22,6 +25,9 @@ async def evaluate(client, key, model, text):
         trace = response.headers.get("x-tomato-trace-id")
         if response.is_error:
             error = f"HTTP {response.status_code}"
+            delay = response.headers.get("retry-after", "")
+            if response.status_code == 429 and delay.isdecimal() and int(delay) > 60:
+                error = QUOTA
         elif response.headers.get("x-tomato-model") != model or response.headers.get("x-tomato-cache") == "hit":
             error = "Unexpected model or cache hit"
         else:
@@ -54,18 +60,22 @@ async def process(db, client):
         write = asyncio.Lock()
 
         async def compare(model):
+            exhausted = False
             for num, case in enumerate(cases, 1):
                 # Alternate which version goes first, with one in-flight request per provider.
                 for version in run["versions"][::1 if num % 2 else -1]:
                     if (model, version, num) in done:
                         continue
                     text = render(run["templates"][version-1], case["variables"])
-                    result = await evaluate(client, key["api_key"], model, text)
+                    result = ((None, SKIPPED, 0, None) if exhausted else
+                              await evaluate(client, key["api_key"], model, text))
                     async with write:
                         await conn.execute("INSERT INTO results VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
                                            rid, version, model, num, *result)
-                    # One in flight still exceeded Groq's burst allowance on short replies.
-                    await asyncio.sleep(8 if MODELS[model][0] == "groq" else 2.1)
+                    # Do not keep hammering a provider that explicitly asked us to stop.
+                    exhausted = exhausted or result[1] == QUOTA
+                    if not exhausted:
+                        await asyncio.sleep(5 if MODELS[model][0] == "groq" else 2.1)
 
         try:
             async with asyncio.TaskGroup() as group:

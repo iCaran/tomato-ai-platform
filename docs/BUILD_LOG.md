@@ -175,3 +175,10 @@
 - **Problem and fix** — In run 1, Groq returned 429 for 9 v1 cases and 11 v2 cases. Keep the failed run visible. Space Groq requests eight seconds apart after each response, and wait 10 then 20 seconds on pinned provider throttles within the same trace. No template, model, label or message changes.
 - **Checks run** — Added worker resume, concurrency, backoff and registry tests. [Initial CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/51025356336) passed.
 - **What to check yourself** — Compare rate-limit failures across runs before drawing conclusions from accuracy.
+
+### M6 daily quota and release check
+
+- **Problem and fix** — Run 2 also hit 429. A direct Groq quota check showed 100 of 100 daily requests used on 20B and a Retry-After of 864 seconds. The 120B probe returned 200 with 99 requests remaining. Stop retries on pinned delays over a minute and record skipped cases as misses with no synthetic latency. Use five-second spacing on Groq. Preserve both partial comparisons.
+- **Built** — Admins can compare both template texts alongside escaped case details. Demo continues to omit text.
+- **Checks run** — [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/51025926392) passed. On Railway, posting the dashboard form on run 1 returned 303. The next chat reported v2. Promoting v1 by API restored v1 on the following chat without a deploy. Both calls returned 200 with cache misses. Revoked the temporary key.
+- **What to check yourself** — Review account quota before rerunning. Inspect the sour milk complaint on run 1, where Gemini v2 returned refund_status.

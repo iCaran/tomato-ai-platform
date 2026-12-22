@@ -150,7 +150,7 @@ class Retryable(HTTPException):
     """Only upstream failures may trigger a second paid request."""
 
 
-async def check_response(response, settle):
+async def check_response(response, settle, pinned=False):
     status = response.status_code
     if response.is_success:
         return
@@ -159,6 +159,9 @@ async def check_response(response, settle):
     if status in (400, 413, 422):
         raise Rejected(status, "Provider rejected the request")
     if status == 429:
+        delay = response.headers.get("retry-after", "")
+        if pinned and delay.isdecimal() and int(delay) > 60:
+            raise Rejected(429, "Provider quota exhausted", headers={"Retry-After": delay})
         raise Retryable(429, "Provider rate limit exceeded")
     if status >= 500:
         raise Retryable(502, "Provider unavailable")
@@ -178,7 +181,7 @@ async def attempt(state, body, provider, key, inject, include_usage, team, heade
     start = routing.monotonic()
     try:
         async with upstream as response:
-            await check_response(response, settle)
+            await check_response(response, settle, team.get("pin_model"))
             if body.get("stream"):
                 async for item in events(response, include_usage, settle):
                     yield item

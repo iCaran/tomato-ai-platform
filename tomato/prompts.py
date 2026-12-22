@@ -123,7 +123,8 @@ async def enqueue(request: Request, data: Run):
 
 
 async def report(db, rid):
-    run = await db.fetchrow("""SELECT r.*,live,cases FROM runs r JOIN prompts ON prompt=name
+    run = await db.fetchrow("""SELECT r.*,live,cases,ARRAY[p.versions[r.versions[1]],
+        p.versions[r.versions[2]]] AS templates FROM runs r JOIN prompts p ON r.prompt=p.name
         JOIN datasets d ON dataset=d.name WHERE r.id=$1""", rid)
     if not run:
         raise HTTPException(404, "Unknown run")
@@ -141,11 +142,13 @@ async def report(db, rid):
                 case = cases[r["num"]-1]
                 if r["error"] or r["answer"].strip() != case["expected"].strip():
                     failures.append(dict(num=r["num"], **case, answer=r["answer"], error=r["error"]))
+            attempted = [r for r in scores if r["ms"] > 0]
             pairs.append(dict(version=version, model=model, done=len(scores), total=len(cases),
+                skipped=len(scores)-len(attempted),
                 correct=len(scores)-len(failures), failures=failures,
-                mean_ms=sum(r["ms"] for r in scores)/len(scores) if scores else None,
+                mean_ms=sum(r["ms"] for r in attempted)/len(attempted) if attempted else None,
                 cost_inr=sum(r["cost"] or 0 for r in scores), held=any(r["held"] for r in scores),
-                unknown=any(r["cost"] is None for r in scores)))
+                unknown=any(r["cost"] is None for r in attempted)))
     return {**dict(run), "pairs": pairs}
 
 
@@ -182,22 +185,32 @@ async def comparison(request: Request, rid: int, role=Depends(login)):
     run = await report(request.app.state.db, rid)
     html = f"""<h1>{run['prompt']} · Run {rid}</h1><p>{run['dataset']} · Team {run['team_id']}
     · Live v{run['live']} · {"Complete" if run['finished'] else "Running — refresh for progress"}</p>
-    <div><table><tr><th>Version<th>Model<th>Correct / done<th>Accuracy<th>Mean latency<th>Total INR<th>Release</tr>"""
+    <div><table><tr><th>Version<th>Model<th>Scored<th>Accuracy<th>Mean latency<th>Total INR<th>Release</tr>"""
     failed = ""
     for p in run["pairs"]:
         v = p["version"]
         action = "Live" if v == run["live"] else ""
         if not action and role == "admin" and run["finished"]:
             action = f'<form method=post action="/dashboard/runs/{rid}/{v}"><button>Promote v{v}</button></form>'
-        ms = f'{p["mean_ms"]:.1f} ms' if p["done"] else "—"
-        html += f"""<tr><td>v{v}<td>{p['model']}<td>{p['correct']} / {p['done']} of {p['total']}
-        <td>{rate(p['correct'],p['done'])}<td>{ms}<td>₹{p['cost_inr']:.6f}
+        ms = f'{p["mean_ms"]:.1f} ms' if p["mean_ms"] is not None else "—"
+        skipped = f' · {p["skipped"]} skipped' if p["skipped"] else ""
+        html += f"""<tr><td>v{v}<td>{p['model']}<td>{p['done']} / {p['total']}{skipped}
+        <td>{rate(p['correct'],p['done'])} · {p['correct']} correct<td>{ms}<td>₹{p['cost_inr']:.6f}
         {"incl. holds" if p['held'] else ""}{"incomplete" if p['unknown'] else ""}<td>{action}</tr>"""
         for f in p["failures"]:
-            detail = escape(str(f["variables"])) if role == "admin" else ""
+            detail = ""
+            if role == "admin":
+                detail = "".join(f"<br><small>{escape(k)}</small> {escape(value)}"
+                                 for k,value in f["variables"].items())
             got = escape(f["error"] or f["answer"] or "(empty)") if role == "admin" else "Failed"
             expected = escape(f["expected"]) if role == "admin" else "—"
             failed += f'<tr><td>v{v} · {p["model"]}<td>#{f["num"]} {detail}<td>{expected}<td>{got}</tr>'
-    return page(role, html + "</table></div><p>Exact match after trimming. Errors count as misses.</p>"
-        "<h2>Failed cases</h2>" + ("<div><table><tr><th>Pair<th>Case<th>Expected<th>Received</tr>"
+    html += "</table></div><p>Exact match after trimming. Errors count as misses.</p>"
+    if role == "admin":
+        html += "<details><summary>Compare prompt text</summary><section>"
+        for v, template in zip(run["versions"], run["templates"]):
+            html += f"<article><strong>v{v}</strong><p>{escape(template)}</p></article>"
+        html += "</section></details>"
+    return page(role, html + "<h2>Failed cases</h2>" + (
+        '<div><table class="failures"><tr><th>Pair<th>Case<th>Expected<th>Received</tr>'
         + failed + "</table></div>" if failed else "None recorded."))

@@ -45,6 +45,9 @@ def page(role, content):
     border-bottom:1px solid #eee}}a,.ok{{color:#00654f}}strong{{color:#b43822}}
     dl{{padding:20px;display:grid;grid-template-columns:30% 70%;gap:10px 0}}dd{{overflow-wrap:anywhere;margin:0}}
     button{{background:#00654f;color:white;padding:8px 14px;border:0;border-radius:6px;cursor:pointer}}
+    summary{{color:#00654f;cursor:pointer;margin:12px 0}}details article{{flex-basis:300px}}
+    details p,.failures td{{white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top}}
+    .failures td{{min-width:140px}}.failures td:nth-child(2){{min-width:260px}}
     </style><header><a href="/dashboard">● Tomato</a><a href="/dashboard/runs">Evaluations</a><span>Gateway &nbsp; / &nbsp; {role}</span></header>
     {content}</html>""",
     headers={"Cache-Control": "private, no-store", "Content-Security-Policy":

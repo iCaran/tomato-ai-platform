@@ -701,3 +701,17 @@ def test_pinned_rate_limit_waits(setup, monkeypatch):
     state.http = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: next(replies)))
     assert client.post(CHAT, json=BODY, headers={"x-tomato-pin-model": "true"}).status_code == 200
     assert [call.args[0] for call in waits.await_args_list if call.args[0]] == [10, 20]
+
+
+def test_pinned_daily_quota(setup):
+    client, state = setup
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(429, headers={"Retry-After": "864"})
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    result = client.post(CHAT, json=BODY, headers={"x-tomato-pin-model": "true"})
+    assert result.status_code == 429 and result.headers["retry-after"] == "864"
+    assert len(calls) == 1
