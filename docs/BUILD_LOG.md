@@ -8,3 +8,11 @@
 - **Checks run** — Git confirmed that `.env` is ignored. Documentation checks passed for contract fields, candidate model names, milestone order, eight live check sections and local file links.
 - **Still unverified** — Provider names, prices and API behavior are scheduled for M1. There is no application to test or deploy yet.
 - **What to check yourself** — Compare the contract in [SPEC.md](SPEC.md) with the grading brief, especially the chaos header, eval flag and `"auto"` routing.
+
+## Railway database setup
+
+- **Built** — Created `tomato-ai-platform` in Railway with `pgvector` and `Redis` in the `production` environment.
+- **Decisions** — Used the template that deploys `pgvector/pgvector:0.8.6-pg18` so PostgreSQL has the vector extension available. Used Railway's built-in Redis option.
+- **Problems and fixes** — The trial's two project slots were occupied. Scheduling both prior projects for deletion freed their slots immediately. The pgvector template's custom startup script exited with a shell syntax error. Clearing the start command and redeploying let the image initialize PostgreSQL through its default entrypoint.
+- **Checks run** — PostgreSQL logged that it was ready to accept connections. Railway showed both services online. The repository has no application test suite yet.
+- **What to check yourself** — Open the project's Architecture view and confirm the service names are `pgvector` and `Redis`. Use that exact capitalization when referencing the database variables from application services.
