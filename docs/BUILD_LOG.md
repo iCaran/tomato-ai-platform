@@ -16,3 +16,11 @@
 - **Problems and fixes** — The trial's two project slots were occupied. Scheduling both prior projects for deletion freed their slots immediately. The pgvector template's custom startup script exited with a shell syntax error. Clearing the start command and redeploying let the image initialize PostgreSQL through its default entrypoint.
 - **Checks run** — PostgreSQL logged that it was ready to accept connections. Railway showed both services online. The repository has no application test suite yet.
 - **What to check yourself** — Open the project's Architecture view and confirm the service names are `pgvector` and `Redis`. Use that exact capitalization when referencing the database variables from application services.
+
+## Three-process skeleton
+
+- **Built** — Added a Python 3.12 image, local Compose stack, env example, web readiness, agent and worker stubs, startup SQL, tests, CI and [deployment instructions](../README.md).
+- **Decisions** — Web alone initializes pgvector and a minimal teams table. A transaction lock serializes overlapping startups. The stubs require no database or provider credentials.
+- **Problems and fixes** — Docker was unavailable locally. Railway's public Postgres endpoint rejected the required SSL connection and a separate probe without SSL failed authentication. Redis has only private networking. Left .env and networking unchanged. Used isolated Compose databases in CI. The guide references the stock Postgres owner on the private network because the template startup script was bypassed.
+- **Checks run** — Eight local tests passed. Both Railway integration tests failed during Postgres connection. [Actions](https://github.com/iCaran/tomato-ai-platform/actions/runs/50975131129) passed all ten tests, both HTTP smoke checks and the worker log check. Starlette warned about its httpx test client.
+- **What to check yourself** — Deploy the three services, check both public /health URLs and look for Worker ready. Railway schema startup remains unverified. Use a restricted runtime role before adding database-backed public routes. M1 remains open.
