@@ -46,8 +46,8 @@ Work in order. Keep the code small enough to explain in a live walkthrough. For 
 
 ### 8. M8 · Run the refund agent
 
-- [ ] Run the agent process from the same image. Give it mock order lookup and refund tools. Send model calls through the gateway.
-- [ ] **Live** — Try an eligible order, a repeated refund and an unknown order. Check order state, tool calls and dashboard traces.
+- [x] Run the agent process from the same image. Give it mock order lookup and refund tools. Send model calls through the gateway.
+- [x] **Live** — Try an eligible order, a repeated refund and an unknown order. Check order state, tool calls and dashboard traces.
 
 ### Submission check · M1–M8
 
