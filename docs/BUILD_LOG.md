@@ -244,3 +244,10 @@
 Scanned Git history and local reflog with detect-secrets and targeted patterns. Checked ignore rules, admin authentication, validation responses, trace previews and eval limits with synthetic inputs. The default suite passed 179 tests and excluded 16 integration tests. No production services were tested.
 
 Privacy checks found gaps. Findings were reported privately and no runtime changes or history edits were made because this was an audit. Verify deployment settings, retained traces and access logs, demo visibility and eval quotas before using real customer data.
+
+## Public eval hooks enabled
+
+- **Built** — Set `ENABLE_EVAL_HOOKS=true` on Railway production `web`. Railway redeployed the service successfully.
+- **Decisions** — Used the read-only providers route to verify the live flag without creating a team or making paid provider calls.
+- **Checks** — `GET /api/eval/providers` returned HTTP 200 and listed Gemini and Groq. The Python 3.12 suite passed 179 tests and deselected 16 integration tests.
+- **What to check yourself** — Open `/api/eval/providers` during the evaluation window. Set the flag back to `false` when the window ends.
