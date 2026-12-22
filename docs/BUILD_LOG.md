@@ -24,3 +24,11 @@
 - **Problems and fixes** — Docker was unavailable locally. Railway's public Postgres endpoint rejected the required SSL connection and a separate probe without SSL failed authentication. Redis has only private networking. Left .env and networking unchanged. Used isolated Compose databases in CI. The guide references the stock Postgres owner on the private network because the template startup script was bypassed.
 - **Checks run** — Eight local tests passed. Both Railway integration tests failed during Postgres connection. [Actions](https://github.com/iCaran/tomato-ai-platform/actions/runs/50975131129) passed all ten tests, both HTTP smoke checks and the worker log check. Starlette warned about its httpx test client.
 - **What to check yourself** — Deploy the three services, check both public /health URLs and look for Worker ready. Railway schema startup remains unverified. Use a restricted runtime role before adding database-backed public routes. M1 remains open.
+
+## Railway application deployment
+
+- **Built** — Deployed `web`, `worker`, and `agent` from `main` in Railway. Configured `/health` and public domains for `web` and `agent`, kept `worker` private, and set the private Postgres and Redis references on `web`.
+- **Decisions** — Dropped the trailing backslash from `DATABASE_URL` so it stays out of the database name. Used the initialized Postgres owner over Railway's private network for schema startup.
+- **Problems and fixes** — Automatic approval review initially blocked domain generation. Explicit authorization allowed both domains to be created. Railway prompted for the agent target port, so the domain was set to port 8080 after that port appeared in its startup log.
+- **Checks run** — Railway showed all three application services online and logged `Worker ready (stub, no jobs consumed)`. Both public `/health` URLs returned HTTP 200 with their expected service names. The web endpoint checked Postgres and Redis. Python 3.12 passed eight local tests and skipped the two database integration tests.
+- **What to check yourself** — Open Architecture to see the three applications and both databases. Open `/health` from the public domains on `web` and `agent` and look for `status: ok` with the matching service name.
