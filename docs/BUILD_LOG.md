@@ -127,3 +127,10 @@
 - **Problems and fixes** — Greedy matching could join part of an Aadhaar to a phone. Prefer complete groups when another number follows. A currency prefix on the next amount could also exempt the phone. Restricted suffix matching. Corrected a grouping typo caught at test collection.
 - **Checks run** — All 100 local unit tests passed. The earlier fixture update passed [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/50987834251).
 - **What to check yourself** — Review examples of unlabelled numbers for any other business-specific formats.
+
+## M5 final live checks on 6a91f28
+
+- **Built** — Verified the final redaction changes on Railway. [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/50988044115) passed 111 tests with one warning.
+- **Problems and fixes** — An initial smoke run stopped with ValueError during usage checks. The cause was not reproduced. A rerun passed billing, disconnect and both providers' tool checks before the terminal session was lost. Resumed with the routing and guard functions from scripts/smoke.py on fresh team 15. Both fallback directions passed and both breakers closed.
+- **Checks run** — The mixed echo preserved order and amount. A search of Railway web logs from 09:14 UTC through the guard run found none of the synthetic PII markers. Valid JSON settled once. Streamed repair (9fbc4ee9-b690-4b41-9762-46f875e2126c) and failed repair (88b91e74-9c42-49c5-a5cb-3b1224b8dbff) each settled twice. Keyword, paraphrase and allowed cases passed. Cleared team 15's topic settings before routing checks.
+- **What to check yourself** — Compare the two repair traces in the team 15 usage ledger. Cache-specific verification remains pending M4.
