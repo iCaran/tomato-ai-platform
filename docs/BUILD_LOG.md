@@ -39,3 +39,11 @@
 - **Problems and fixes** — The sandbox blocked both connections. Retried the same GET requests with network access.
 - **Checks run** — [Web](https://web-production-06108bec.up.railway.app/health) at 05:02:59 and [agent](https://agent-production-90d2697b.up.railway.app/health) at 05:03:00 both returned HTTP 200 and exactly the expected status and service fields. Web ran its Postgres query and Redis ping. Agent checks only its own process.
 - **What to check yourself** — Use Railway logs for the private worker. Neither endpoint checks it.
+
+## Environment contract and refund team
+
+- **Built** — Standardized the eleven application settings and added worker HTTP health. All three processes honor Railway's PORT on 0.0.0.0. Web upgrades the existing teams table and seeds refund-agent.
+- **Decisions** — Chose ₹100 as a small starting allocation. Store only a SHA-256 digest of the random key. Preserve existing keys and budgets on restart. Leave enforcement for M3.
+- **Problems and fixes** — The worker used to wait without a listener. It now uses the shared launcher. A missing AGENT_API_KEY logs a warning and skips seeding so existing deployments can start during configuration. Replaced the extra integration environment switch with a pytest marker.
+- **Checks run** — Ten local tests passed. [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/50977791670) passed all twelve tests including concurrent startup, schema upgrade and budget preservation, plus three HTTP checks. Both Railway public endpoints returned 200. Those responses do not identify the deployed revision or verify the live team.
+- **What to check yourself** — Configure the shared key and agent URL per the README. After web restarts, query SELECT name, budget_inr FROM teams WHERE name = 'refund-agent' and confirm one row.
