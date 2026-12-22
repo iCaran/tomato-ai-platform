@@ -83,6 +83,14 @@ GET /api/eval/providers lists provider names. POST /api/eval/team returns only a
 
 Eval teams start with 20,000 lifetime tokens. Only single-choice text and local functions are allowed. Output is capped at 512 tokens and encoded requests at 16 KiB. Postgres reserves a conservative prompt estimate plus capped output against both team limits and EVAL_DAILY_INR (₹25 by default across all eval teams per UTC day). Reservations can reject requests near the limit. Successful calls settle at configured standard text prices using provider counts. Missing usage or an interrupted call can leave the full reservation charged. This is an application budget estimate, not an invoice. Disable the flag outside evaluation windows.
 
+### Public grader
+
+1. Enable eval hooks for the grading window only. Anyone can issue teams and use the shared daily allowance while enabled. The grader makes paid calls and creates six persistent eval teams. It never saves their keys.
+2. Export `BASE_URL` as the web origin in the shell. Run `python scripts/grade.py` with Python 3.12 and httpx. It uses only that origin, the issued keys and the published read-only demo login. It ignores local credential files. The refund-intent seed and a completed comparison must be available.
+3. Inspect PASS and FAIL lines, trace IDs and the printed manual checklist. Any failed check exits nonzero. Disable hooks again after grading.
+
+The ten-request burst mixes uncached streams and ordinary completions. A separate burst replays 50 concurrent streams on a warmed key and reports nearest-rank p95 from their server traces. This measures the cached path only. Measuring live provider overhead requires separate timing inside the gateway.
+
 ## Railway
 
 1. Open the existing production project. Reuse the online pgvector and Redis services. For a new project, add a pgvector template with the stock pgvector/pgvector entrypoint and a Railway Redis service. Keep the names `pgvector` and `Redis`.

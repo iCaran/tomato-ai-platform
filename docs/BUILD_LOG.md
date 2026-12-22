@@ -208,3 +208,9 @@
 - **Built and checked** — [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/51029986871) and 163 local tests passed. Both Railway deployments succeeded. The live chat button issued a mock ₹349 refund and showed both tool calls and two trace links.
 - **Rate limit retest** — Sent 11 order lookups in eight seconds with one cookie. Ten returned 200. One returned 429 with Retry-After 54 and no gateway trace. This verifies the combined limit. Peer limits may also affect visitors sharing a proxy.
 - **What to check yourself** — Open the live chat without signing in. Try the examples and use dashboard credentials to inspect the traces.
+
+### Public grader
+
+- **Built** — Added a BASE_URL-only grader for the chat contract, public hook options, policy checks, concurrency, the published prompt comparison and individual demo traces. It never loads private credentials. Kept the 50-stream cached measurement separate from the uncached burst because the public trace lacks upstream duration.
+- **Problems and fixes** — Disabled hooks returned 404 on the live host. With approval, opened a temporary Railway grading window without changing the spending cap. The first enabled run exposed a 429 during forced failover and a missed replay after successful JSON repair. A test fixture initially failed to allow the public trace-detail path. Corrected its allowlist and tested rejection of partial and incorrectly charged streams.
+- **What to check yourself** — Inspect the generated manual list and use the printed trace IDs to compare the private ledger and redacted previews.

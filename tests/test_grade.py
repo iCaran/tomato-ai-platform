@@ -1,0 +1,79 @@
+import asyncio
+import json
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+
+from scripts import grade
+
+
+def stream(*chunks):
+    return httpx.Response(200, headers={"content-type": "text/event-stream", "x-tomato-cache": "miss",
+                          "x-tomato-fallback": "true", "x-tomato-model": grade.LITE,
+                          "x-tomato-provider": "gemini"},
+                          text="".join("data: " + json.dumps({"object": "chat.completion.chunk", **chunk})
+                                       + "\n\n" for chunk in chunks) + "data: [DONE]\n\n")
+
+
+USAGE = {"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}}
+START = {"choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [
+    {"index": 0, "id": "call", "type": "function", "function": {"name": "look", "arguments": '{"id":'},
+     "extra_content": {"google": {"thought_signature": "fixture"}}}]}}]}
+END = {"choices": [{"index": 0, "finish_reason": "tool_calls", "delta": {"tool_calls": [
+    {"index": 0, "function": {"name": "up", "arguments": "3}"}}]}}]}
+
+
+def test_split_arguments_preserve_tool_metadata():
+    r = stream(START, END, USAGE)
+    msg = grade.completion(r, stream=True, tool=True)
+    call, = msg["tool_calls"]
+    assert call["function"] == {"name": "lookup", "arguments": '{"id":3}'}
+    assert call["extra_content"]["google"]["thought_signature"] == "fixture"
+    assert r.extensions["tokens"] == 8
+
+
+@pytest.mark.parametrize("events", [
+    (START, END), (START, USAGE), (START, {"error": {}}, END, USAGE),
+    (START, END, {**USAGE, "usage": {**USAGE["usage"], "total_tokens": 4}}),
+])
+def test_bad_stream_cannot_pass(events):
+    with pytest.raises(grade.Failure):
+        grade.completion(stream(*events), stream=True, tool=True)
+
+
+def test_wrong_reason_and_charged_cache_hit_fail():
+    r = httpx.Response(429, json={"error": {"type": "rate_limit_error", "message": "Key rpm exceeded"}})
+    grade.denied(r, 429, "rpm")
+    with pytest.raises(grade.Failure):
+        grade.denied(r, 429, "budget_inr")
+    r = stream(START, END, USAGE)
+    r.headers["x-tomato-cache"] = "hit"
+    with pytest.raises(grade.Failure):
+        grade.completion(r, stream=True, tool=True, cache="hit")
+
+
+def test_bad_hooks_report_failure_without_leaking_or_calling_private_routes(capsys):
+    seen = []
+
+    def handler(request):
+        seen.append((request.url.host, request.url.path))
+        if request.url.path == "/api/eval/team":
+            return httpx.Response(200, json={"api_key": "private-fixture"})
+        if request.url.path.startswith("/dashboard/") and request.url.path != "/dashboard/runs":
+            return httpx.Response(401)
+        return httpx.Response(404, text="private-fixture", headers={"x-tomato-trace-id": str(uuid4())})
+
+    async def run():
+        async with httpx.AsyncClient(base_url="https://test", transport=httpx.MockTransport(handler)) as client:
+            return await grade.grade(client)
+
+    assert asyncio.run(run()) == 1
+    output = capsys.readouterr().out
+    assert "FAIL Contract providers HTTP 404" in output
+    assert "duplicate public key" in output and "private-fixture" not in output
+    for host, path in seen:
+        assert host == "test"
+        if path not in {"/health", "/api/eval/team", "/api/eval/providers",
+                        grade.CHAT, "/dashboard", "/dashboard/runs"}:
+            assert path.startswith("/dashboard/") and UUID(path.removeprefix("/dashboard/"))
