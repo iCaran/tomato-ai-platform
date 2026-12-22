@@ -11,10 +11,20 @@ from referencing.exceptions import Unresolvable
 
 EMAIL = re.compile(r"[\w.%+'-]{1,64}@[\w-]+(?:\.[\w-]+)+")
 PAN = re.compile(r"(?i)\b[a-z]{5}[ -]?\d{4}[ -]?[a-z]\b")
-NUMBER = re.compile(r"(?<!\w)(?:\+|00)?\(?\d(?:[\s().-]{0,4}\d){7,14}(?!\w)")
+# Prefer complete Indian groups before a second number. A greedy international
+# match could otherwise consume the first four digits of the next Aadhaar.
+NUMBER = re.compile(r"""
+    (?<!\w)
+    (?:
+        (?: (?:\+?91[ -]?|0)?\d{5}[ -]?\d{5} | \d{4}[ -]?\d{4}[ -]?\d{4} )
+        (?=\s+\d(?:[ -]?\d){7})
+      | (?:\+|00)?\(?\d(?:[\s().-]{0,4}\d){7,14}
+    )
+    (?!\w)
+""", re.X)
 BUSINESS = re.compile(
     r'(?ix)(?:\bord(?:er)?[ _-]*(?:id|no\.?|number)?|\b(?:amount|total|price|inr|rs\.?|usd|eur)|[₹$€£])'
-    r"""[\s"'#:=_-]*$"""
+    r"""(?:\s+is)?[\s"'#:=_-]*$"""
 )
 
 
@@ -23,10 +33,10 @@ def redact_text(text, field=""):
         value = match.group()
         digits = re.sub(r"\D", "", value)
         before = text[max(0, match.start()-48):match.start()]
-        after = text[match.end():match.end()+12]
+        after = text[match.end():match.end()+24]
         if not value.startswith("+") and (
             BUSINESS.search(before) or (not before.strip() and BUSINESS.search(field))
-            or re.match(r"(?i)\s*(?:inr|usd|eur|rupees|rs)\b", after)
+            or re.match(r"(?i)\s*(?:inr|usd|eur|rupees|rs)\b(?![\s.:]+\d)", after)
         ):
             return value
         if len(digits) == 12 and not value.startswith(("+", "00")) and not (

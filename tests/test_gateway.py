@@ -584,3 +584,13 @@ def test_mixed_redaction_offsets():
             "2345 6789-0123 | ABCDE1234F | ORD-9876543210 | INR 123456789012")
     assert gateway.guards.redact(line) == (
         "[EMAIL] | [PHONE] | [PHONE] | [AADHAAR] | [PAN] | ORD-9876543210 | INR 123456789012")
+
+
+@pytest.mark.parametrize("line,expected", [
+    ("98765 43210 1234 5678 9012", "[PHONE] [AADHAAR]"),
+    ("phone: 9876543210 INR 999", "phone: [PHONE] INR 999"),
+    ("order number is 123456789012", "order number is 123456789012"),
+    ("1234-5678-9012 98765-43210", "[AADHAAR] [PHONE]"),
+])
+def test_adjacent_numbers(line, expected):
+    assert gateway.guards.redact(line) == expected
