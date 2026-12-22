@@ -1,15 +1,19 @@
+import asyncio
 import json
+import random
+from contextlib import aclosing, nullcontext
+from copy import deepcopy
 from uuid import uuid4
 
 import asyncpg
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from redis.exceptions import RedisError
 
-from . import limits
-from .config import DEFAULTS, ENDPOINTS, IMPORTED_SIGNATURE, MODELS, PRIVATE_FIELDS
-from .control import bearer, digest
+from . import limits, routing
+from .config import ENDPOINTS, IMPORTED_SIGNATURE, MODELS, PRIVATE_FIELDS
+from .control import admin, bearer, digest
 
 router = APIRouter()
 DEPENDENCY_ERRORS = (OSError, asyncpg.PostgresError, asyncpg.InterfaceError, RedisError)
@@ -115,75 +119,196 @@ def event(data):
 
 async def events(response, include_usage, settle):
     seen, roles, usage, last = {}, set(), None, None
-    try:
-        async for line in response.aiter_lines():
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                break
-            chunk = json.loads(data)
-            if "error" in chunk:
-                raise ValueError
-            # Gemini attaches cumulative usage to choices. Groq can repeat it in x_groq.
-            nested = (chunk.get("x_groq") or {}).pop("usage", None)
-            usage = chunk.pop("usage", None) or nested or usage
-            normalize(chunk, seen, roles)
-            if chunk["choices"]:
-                last = chunk
-                yield event(chunk)
-        if last is None or not any(c.get("finish_reason") for c in last["choices"]):
+    async for line in response.aiter_lines():
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            break
+        chunk = json.loads(data)
+        if "error" in chunk:
             raise ValueError
-        if settle:
-            await settle(usage)
-        if include_usage and usage:
-            yield event({**last, "choices": [], "usage": usage})
-    except (httpx.HTTPError, *BAD_PAYLOAD, *DEPENDENCY_ERRORS):
-        yield event(error(502, "Provider stream interrupted"))
-    finally:
-        await response.aclose()
-    yield "data: [DONE]\n\n"
+        # Gemini attaches cumulative usage to choices. Groq can repeat it in x_groq.
+        nested = (chunk.get("x_groq") or {}).pop("usage", None)
+        usage = chunk.pop("usage", None) or nested or usage
+        normalize(chunk, seen, roles)
+        if chunk["choices"]:
+            last = chunk
+            yield event(chunk)
+    if last is None or not any(c.get("finish_reason") for c in last["choices"]):
+        raise ValueError
+    if settle:
+        await settle(usage)
+    if include_usage and usage:
+        yield event({**last, "choices": [], "usage": usage})
 
 
-async def forward(state, body, provider, include_usage, team, headers):
-    key = getattr(state, f"{provider}_api_key")
-    if not key:
-        raise HTTPException(503, "Provider is not configured")
-    settle = await limits.reserve(state, team, body) if team["is_eval"] else None
-    request = state.http.build_request(
-        "POST", ENDPOINTS[provider], json=body, headers={"Authorization": f"Bearer {key}"}
-    )
-    response = await state.http.send(request, stream=True)
-    streaming = False
+class Rejected(HTTPException):
+    """An upstream rejection may be specific to the substituted provider."""
+
+
+class Retryable(HTTPException):
+    """Only upstream failures may trigger a second paid request."""
+
+
+async def check_response(response, settle):
+    status = response.status_code
+    if response.is_success:
+        return
+    if settle and 400 <= status < 500:
+        await settle({"prompt_tokens": 0, "completion_tokens": 0})
+    if status in (400, 413, 422):
+        raise Rejected(status, "Provider rejected the request")
+    if status == 429:
+        raise Retryable(429, "Provider rate limit exceeded")
+    if status >= 500:
+        raise Retryable(502, "Provider unavailable")
+    raise Rejected(502, "Provider unavailable")
+
+
+async def attempt(state, body, provider, key, inject, include_usage, team, headers):
+    settle = None
+    if inject:
+        upstream = nullcontext(httpx.Response(503))
+    else:
+        if team["is_eval"]:
+            settle = await limits.reserve(state, team, body)
+        upstream = state.http.stream(
+            "POST", ENDPOINTS[provider], json=body, headers={"Authorization": f"Bearer {key}"}
+        )
+    start = routing.monotonic()
     try:
-        if not response.is_success:
-            status = response.status_code
-            # Provider diagnostics can contain credentials, prompt text or tool arguments.
-            if settle and 400 <= status < 500:
-                await settle({"prompt_tokens": 0, "completion_tokens": 0})
-            if status in (400, 413, 422):
-                raise HTTPException(status, "Provider rejected the request")
-            if status == 429:
-                raise HTTPException(429, "Provider rate limit exceeded")
-            raise HTTPException(502, "Provider unavailable")
-        if body.get("stream"):
-            streaming = True
-            return StreamingResponse(events(response, include_usage, settle), headers=headers,
-                                     media_type="text/event-stream")
-        await response.aread()
+        async with upstream as response:
+            await check_response(response, settle)
+            if body.get("stream"):
+                async for item in events(response, include_usage, settle):
+                    yield item
+            else:
+                await response.aread()
+                result = response.json()
+                for choice in result["choices"]:
+                    if choice["message"].get("tool_calls") and choice.get("finish_reason") == "stop":
+                        choice["finish_reason"] = "tool_calls"
+                if settle:
+                    await settle(result.get("usage"))
+                yield JSONResponse(result, headers=headers)
+    except httpx.TimeoutException:
+        raise Retryable(504, "Provider timed out") from None
+    except httpx.HTTPError:
+        raise Retryable(502, "Provider unavailable") from None
+    except BAD_PAYLOAD:
+        raise Retryable(502, "Invalid provider response") from None
+    now = routing.monotonic()
+    state.latencies[body["model"]].append((now, now - start))
+
+
+async def backoff(retry):
+    delay = 0.05 * 2**retry
+    await asyncio.sleep(delay + random.uniform(0, delay / 2))
+
+
+async def dispatch(state, body, team, headers, chaos):
+    candidates = routing.rank(state, body["model"], team["policy"])
+    primary = next(iter(candidates))
+    if body["model"] in MODELS and not getattr(state, f"{primary}_api_key"):
+        raise HTTPException(503, "Provider is not configured")
+    if team["is_eval"]:
+        await limits.check_rpm(state, team)
+    failure = HTTPException(503, "No provider available")
+    sent = False
+    attempted = False
+    # Demote open circuits but still try them if every preferred option fails.
+    for provider in sorted(candidates, key=lambda p: routing.status(state.breakers[p]) == "open"):
+        breaker = state.breakers[provider]
+        key = getattr(state, f"{provider}_api_key")
+        inject = chaos == f"fail-provider={provider}"
+        if not key or breaker.probing:
+            continue
+        model = candidates[provider]
+        payload = deepcopy(body)
+        payload["model"] = model
+        include_usage = prepare(payload, provider)
+        headers.update({"x-tomato-model": model, "x-tomato-provider": provider,
+                        "x-tomato-fallback": str(attempted or provider != primary).lower()})
+        attempted = True
+        # Claim before the next await. A half-open probe gets one wire attempt.
+        probing = routing.status(breaker) != "closed"
+        generation = breaker.generation
+        if not inject:
+            breaker.probing = probing
+        success = None
         try:
-            result = response.json()
-            for choice in result["choices"]:
-                if choice["message"].get("tool_calls") and choice.get("finish_reason") == "stop":
-                    choice["finish_reason"] = "tool_calls"
-            if settle:
-                await settle(result.get("usage"))
-            return JSONResponse(result, headers=headers)
-        except BAD_PAYLOAD:
-            raise HTTPException(502, "Invalid provider response") from None
-    finally:
-        if not streaming:
-            await response.aclose()
+            attempts = 1 if probing else 3
+            for retry in range(attempts):
+                if retry:
+                    await backoff(retry - 1)
+                try:
+                    source = attempt(state, payload, provider, key, inject, include_usage, team, headers)
+                    async with aclosing(source):
+                        async for item in source:
+                            if body.get("stream"):
+                                sent = True
+                                yield item
+                            else:
+                                reply = item
+                    success = True
+                    break
+                except Retryable as exc:
+                    failure = exc
+                    if sent or retry + 1 == attempts:
+                        success = False
+                        break
+        except Rejected as exc:
+            # If the substitute rejects the payload, still let the requested model try it.
+            if provider == primary:
+                raise
+            failure = exc
+        except DEPENDENCY_ERRORS:
+            if not sent:
+                raise
+        finally:
+            # A caller with the chaos header cannot trip a breaker for other teams.
+            if not inject:
+                routing.finish(breaker, generation, success)
+        if sent:
+            if not success:
+                yield event(error(502, "Provider stream interrupted"))
+            yield "data: [DONE]\n\n"
+            return
+        if success:
+            yield reply
+            return
+    raise failure
+
+
+class ChatStream(StreamingResponse):
+    def __init__(self, first, source, headers):
+        self.source = source
+
+        async def chunks():
+            yield first
+            async for chunk in source:
+                yield chunk
+
+        super().__init__(chunks(), headers=headers, media_type="text/event-stream")
+
+    async def __call__(self, scope, receive, send):
+        # A disconnect during ASGI send must release the provider and any probe.
+        async with aclosing(self.source):
+            await super().__call__(scope, receive, send)
+
+
+@router.get("/api/admin/breakers", dependencies=[Depends(admin)])
+async def breakers(request: Request):
+    state = request.app.state
+    snapshot = {name: {"state": routing.status(b), "failures": len(b.failures),
+                       "probe_in_flight": b.probing, "mean_latency_ms": {}}
+                for name, b in state.breakers.items()}
+    for model, samples in state.latencies.items():
+        duration = routing.latency(samples)
+        if samples:
+            snapshot[MODELS[model][0]]["mean_latency_ms"][model] = duration * 1000
+    return snapshot
 
 
 @router.post("/v1/chat/completions")
@@ -193,26 +318,25 @@ async def completions(request: Request):
                "x-tomato-fallback": "false", "x-tomato-provider": "", "x-tomato-model": ""}
     try:
         key = bearer(request)
+        route = request.headers.get("x-tomato-route", "").strip() or request.url.path
         team = key and await state.db.fetchrow(
-            """SELECT t.id, t.policy, t.rpm, t.is_eval, k.id AS key_id
-               FROM team_keys k JOIN teams t ON t.id=k.team_id WHERE k.digest=$1""", digest(key)
+            """SELECT t.id, COALESCE(t.route_policies ->> $2::text, t.policy) AS policy,
+                      t.rpm, t.is_eval, k.id AS key_id
+               FROM team_keys k JOIN teams t ON t.id=k.team_id WHERE k.digest=$1""", digest(key), route
         )
         if not team or (team["is_eval"] and not state.enable_eval_hooks):
             raise HTTPException(401, "Invalid API key")
         body = await request.json()
         validate(body)
-        if body["model"] not in MODELS:
-            body["model"] = DEFAULTS[team["policy"]]
-        provider = MODELS[body["model"]][0]
-        headers.update({"x-tomato-model": body["model"], "x-tomato-provider": provider})
-        include_usage = prepare(body, provider)
-        return await forward(state, body, provider, include_usage, team, headers)
+        source = dispatch(state, body, team, headers, request.headers.get("x-tomato-chaos"))
+        # Do not commit HTTP headers until a provider yields a usable response.
+        first = await anext(source)
+        if body.get("stream"):
+            return ChatStream(first, source, headers)
+        await source.aclose()
+        return first
     except HTTPException as exc:
         status, message = exc.status_code, exc.detail
-    except httpx.TimeoutException:
-        status, message = 504, "Provider timed out"
-    except httpx.HTTPError:
-        status, message = 502, "Provider unavailable"
     except DEPENDENCY_ERRORS:
         status, message = 503, "Gateway storage unavailable"
     except BAD_PAYLOAD:

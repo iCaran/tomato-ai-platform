@@ -11,6 +11,7 @@ ALTER TABLE teams
     ADD COLUMN IF NOT EXISTS api_key_hash bytea UNIQUE,
     ADD COLUMN IF NOT EXISTS budget_inr numeric CHECK (budget_inr >= 0),
     ADD COLUMN IF NOT EXISTS policy text NOT NULL DEFAULT 'cheapest',
+    ADD COLUMN IF NOT EXISTS route_policies jsonb NOT NULL DEFAULT '{}',
     ADD COLUMN IF NOT EXISTS token_budget bigint NOT NULL DEFAULT 1000000,
     ADD COLUMN IF NOT EXISTS rpm integer NOT NULL DEFAULT 60,
     ADD COLUMN IF NOT EXISTS blocked_topics text[] NOT NULL DEFAULT '{}',

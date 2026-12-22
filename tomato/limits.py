@@ -30,6 +30,14 @@ def bound(body):
     return size * 2 + 512, body["max_tokens"]
 
 
+async def check_rpm(state, team):
+    key = f"eval:rpm:{team['key_id']}"
+    async with state.redis.pipeline() as pipe:
+        count, _ = await pipe.incr(key).expire(key, 60, nx=True).execute()
+    if count > team["rpm"]:
+        raise HTTPException(429, "Eval RPM exceeded")
+
+
 async def reserve(state, team, body):
     prompt, output = bound(body)
     try:
@@ -39,12 +47,6 @@ async def reserve(state, team, body):
             raise ValueError
     except (InvalidOperation, ValueError):
         raise HTTPException(503, "Eval pricing unavailable") from None
-
-    key = f"eval:rpm:{team['key_id']}"
-    async with state.redis.pipeline() as pipe:
-        count, _ = await pipe.incr(key).expire(key, 60, nx=True).execute()
-    if count > team["rpm"]:
-        raise HTTPException(429, "Eval RPM exceeded")
 
     price_in, price_out = prices(body["model"])
     cost = (prompt * price_in + output * price_out) * rate / 1_000_000

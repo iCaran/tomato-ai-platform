@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime
 from decimal import Decimal
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 from openai import OpenAI
 
 from scripts.smoke import LOOKUP, TOOL
-from tomato import config, control, gateway, limits, web
+from tomato import config, control, gateway, limits, routing, web
 
 CHAT = "/v1/chat/completions"
 BODY = {"model": config.LITE, "messages": LOOKUP}
@@ -21,6 +22,8 @@ USAGE = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
 @pytest.fixture
 def setup(monkeypatch):
     state = web.app.state
+    routing.initialize(state)
+    monkeypatch.setattr(gateway, "backoff", AsyncMock())
     db = AsyncMock()
     team = dict(id=1, key_id=2, is_eval=False, rpm=10, policy="cheapest")
     db.fetchrow.return_value = team
@@ -112,7 +115,8 @@ def test_errors(setup, status, expected):
 
 @pytest.mark.parametrize("model", [config.LITE, config.SMALL])
 @pytest.mark.parametrize("include", [False, True])
-def test_sdk_stream_and_replay(setup, model, include):
+@pytest.mark.parametrize("chaos", [False, True])
+def test_sdk_stream_and_replay(setup, model, include, chaos):
     client, state = setup
     gemini = model == config.LITE
     requests = []
@@ -147,10 +151,17 @@ def test_sdk_stream_and_replay(setup, model, include):
 
     state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     sdk = OpenAI(api_key="test", base_url="http://testserver/v1", http_client=client)
-    with sdk.chat.completions.stream(model=model, messages=LOOKUP, tools=[TOOL],
+    primary = (config.SMALL if gemini else config.LITE) if chaos else model
+    failed = config.MODELS[primary][0]
+    headers = {"X-Tomato-Chaos": f"fail-provider={failed}"} if chaos else {}
+    with sdk.chat.completions.stream(model=primary, messages=LOOKUP, tools=[TOOL],
+                                     extra_headers=headers,
                                      stream_options={"include_usage": include}) as stream:
         parts = [e.chunk for e in stream if e.type == "chunk"]
         result = stream.get_final_completion()
+    assert len(requests) == 1 and requests[0]["model"] == model
+    assert gateway.backoff.await_count == (2 if chaos else 0)
+    assert not state.breakers[failed].failures
     assert len(parts) == 3 + include
     assert not any(p.usage or (getattr(p, "x_groq", {}) or {}).get("usage") for p in parts[:3])
     if include:
@@ -163,6 +174,7 @@ def test_sdk_stream_and_replay(setup, model, include):
         r = client.post(CHAT, json={"model": target, "messages": [msg.model_dump(exclude_none=True)]})
         assert r.status_code == 200
         sent = requests[-1]["messages"][0]
+        assert requests[-1]["model"] == target
         assert "channel" not in sent
         call = sent["tool_calls"][0]
         if target == config.LITE:
@@ -185,3 +197,242 @@ def test_eval_bounds_and_prices():
             limits.bound({**BODY, **extra})
     assert config.prices(config.FLASH, datetime(2026, 12, 31))[1] == Decimal("3.75")
     assert config.prices(config.FLASH, datetime(2027, 1, 1))[1] == Decimal("7.50")
+
+
+def ok():
+    return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+
+def test_ranking_and_recency(setup, monkeypatch):
+    client, state = setup
+    team = state.db.fetchrow.return_value
+    now = 1000
+    monkeypatch.setattr(routing, "monotonic", lambda: now)
+    durations = {config.FLASH: 2, config.SMALL: 5, config.LARGE: 1, config.LITE: 3}
+
+    def provider(request):
+        nonlocal now
+        now += durations[json.loads(request.content)["model"]]
+        return ok()
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+
+    def routed(model):
+        return client.post(CHAT, json={**BODY, "model": model}).headers["x-tomato-model"]
+
+    assert routed("auto") == config.SMALL
+    team["policy"] = "best_quality"
+    assert routed("anything") == config.FLASH
+    team["policy"] = "fastest"
+    assert routed("auto") == config.FLASH
+    for name in config.MODELS:
+        assert routed(name) == name
+    assert routed("auto") == config.LARGE
+    durations[config.LARGE] = 10
+    routed(config.LARGE)
+    assert routed("auto") == config.FLASH
+    now += routing.LATENCY_WINDOW
+    assert routed("auto") == config.SMALL
+
+
+@pytest.mark.parametrize("fault", [429, 500, 503, 599, httpx.ConnectError, httpx.ReadTimeout,
+                                   httpx.ConnectTimeout, httpx.RemoteProtocolError])
+def test_retry_then_fallback(setup, fault):
+    client, state = setup
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content)["model"])
+        if calls[-1] == config.SMALL:
+            return ok()
+        if isinstance(fault, int):
+            return httpx.Response(fault)
+        raise fault("private")
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    result = client.post(CHAT, json=BODY)
+    assert result.status_code == 200 and result.headers["x-tomato-fallback"] == "true"
+    assert calls == [config.LITE] * 3 + [config.SMALL]
+    assert [a.args for a in gateway.backoff.await_args_list] == [(0,), (1,)]
+    assert len(state.breakers["gemini"].failures) == 1
+    assert not state.latencies[config.LITE]
+
+
+def test_backoff(monkeypatch):
+    sleep = AsyncMock()
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    monkeypatch.setattr(gateway.random, "uniform", lambda low, high: high)
+    for n in range(2):
+        asyncio.run(gateway.backoff(n))
+    assert [a.args[0] for a in sleep.await_args_list] == pytest.approx([0.075, 0.15])
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 413, 422, 503])
+def test_terminal_or_transient(setup, status):
+    client, state = setup
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content)["model"])
+        return httpx.Response(status) if len(calls) == 1 else ok()
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    result = client.post(CHAT, json=BODY)
+    assert result.headers["x-tomato-fallback"] == "false"
+    assert (result.status_code == 200) == (status == 503)
+    assert calls == [config.LITE] * (2 if status == 503 else 1)
+    assert not state.breakers["gemini"].failures
+
+
+BREAKERS = "/api/admin/breakers"
+ADMIN = {"Authorization": "Bearer admin"}
+
+
+def test_breaker_window_trip_demote_reopen_and_recover(setup, monkeypatch):
+    client, state = setup
+    clock = 1
+    monkeypatch.setattr(routing, "monotonic", lambda: clock)
+    calls = []
+    down = {config.LITE}
+
+    def provider(request):
+        calls.append(json.loads(request.content)["model"])
+        return httpx.Response(503) if calls[-1] in down else ok()
+
+    def snapshot():
+        return client.get(BREAKERS, headers=ADMIN).json()["gemini"]
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    assert client.get(BREAKERS).status_code == 401
+    assert snapshot()["state"] == "closed"
+    client.post(CHAT, json=BODY)
+    assert snapshot()["failures"] == 1
+    clock += routing.WINDOW
+    assert snapshot()["failures"] == 0
+    for _ in range(routing.FAILURES):
+        assert snapshot()["state"] == "closed"
+        assert client.post(CHAT, json=BODY).status_code == 200
+    assert snapshot()["state"] == "open"
+    routing.finish(state.breakers["gemini"], 0, True)
+    calls.clear()
+    assert client.post(CHAT, json=BODY).headers["x-tomato-fallback"] == "true"
+    assert calls == [config.SMALL]
+    clock += routing.COOLDOWN
+    assert snapshot()["state"] == "half-open"
+    calls.clear()
+    assert client.post(CHAT, json=BODY).status_code == 200
+    assert calls == [config.LITE, config.SMALL]
+    assert snapshot()["state"] == "open"
+    clock += routing.COOLDOWN
+    down.clear()
+    assert client.post(CHAT, json=BODY).headers["x-tomato-provider"] == "gemini"
+    assert snapshot() == {"state": "closed", "probe_in_flight": False, "failures": 0,
+                          "mean_latency_ms": {config.LITE: 0}}
+
+
+def test_open_primary_can_serve_request_rejected_by_substitute(setup):
+    client, state = setup
+    state.breakers["gemini"].probe_at = routing.monotonic() + 60
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content)["model"])
+        return ok() if calls[-1] == config.LITE else httpx.Response(400)
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    result = client.post(CHAT, json=BODY)
+    assert result.status_code == 200 and calls == [config.SMALL, config.LITE]
+    assert result.headers["x-tomato-fallback"] == "true"
+
+
+@pytest.mark.parametrize("both_open", [True, False])
+def test_open_provider_is_still_available_as_last_resort(setup, both_open):
+    client, state = setup
+    state.breakers["gemini"].probe_at = routing.monotonic() + 60
+    if both_open:
+        state.breakers["groq"].probe_at = routing.monotonic() + 60
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content)["model"])
+        return ok() if calls[-1] == config.LITE else httpx.Response(503)
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    result = client.post(CHAT, json={**BODY, "model": "auto" if both_open else config.LITE})
+    assert result.status_code == 200
+    assert calls == [config.SMALL] * (1 if both_open else 3) + [config.LITE]
+    assert routing.status(state.breakers["gemini"]) == "closed"
+
+
+def test_only_one_probe_while_streaming_and_release_on_disconnect(setup):
+    _, state = setup
+    breaker = state.breakers["gemini"]
+    breaker.probe_at = routing.monotonic()
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content)["model"])
+        return httpx.Response(200, text=gateway.event({"choices": [{"delta": {}}]}))
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+
+    async def check():
+        def stream():
+            return gateway.dispatch(state, {**BODY, "stream": True}, state.db.fetchrow.return_value,
+                                    {}, None)
+
+        probe, other = stream(), stream()
+        await anext(probe)
+        assert breaker.probing
+        await anext(other)
+        assert calls == [config.LITE, config.SMALL]
+        await other.aclose()
+        await probe.aclose()
+        assert not breaker.probing and routing.status(breaker) == "half-open"
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("started", [False, True])
+@pytest.mark.parametrize("failure", ["timeout", "read", "eof", "error", "invalid"])
+def test_sse_commit_boundary(setup, started, failure):
+    client, state = setup
+    calls, closed = [], []
+    first = gateway.event({"choices": [{"index": 0, "delta": {"content": "partial"}}]})
+    final = gateway.event({"choices": [{"index": 0, "delta": {"content": "fresh"}, "finish_reason": "stop"}]})
+
+    class Broken(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b": keepalive\n\ndata: {\"choices\":[]}\n\n"
+            if started:
+                yield first.encode()
+            if failure == "timeout":
+                raise httpx.ReadTimeout("private")
+            if failure == "read":
+                raise httpx.ReadError("private")
+            if failure == "error":
+                yield b'data: {"error":"private"}\n\n'
+            if failure == "invalid":
+                yield b'data: private\n\n'
+
+        async def aclose(self):
+            closed.append(True)
+
+    def provider(request):
+        calls.append(json.loads(request.content)["model"])
+        if calls[-1] == config.LITE:
+            return httpx.Response(200, stream=Broken())
+        return httpx.Response(200, text=final)
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    result = client.post(CHAT, json={**BODY, "stream": True})
+    assert result.status_code == 200 and result.text.count("[DONE]") == 1
+    assert result.headers["x-tomato-fallback"] == str(not started).lower()
+    assert "private" not in result.text
+    if started:
+        assert calls == [config.LITE] and len(closed) == 1
+        assert result.text.startswith(first) and '"error"' in result.text and "fresh" not in result.text
+    else:
+        assert calls == [config.LITE] * 3 + [config.SMALL] and len(closed) == 3
+        assert result.text == final + "data: [DONE]\n\n"
+    assert len(state.breakers["gemini"].failures) == 1

@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from tomato.config import LITE
+from tomato.config import FLASH, LITE, SMALL
 from tomato.web import app
 
 pytestmark = pytest.mark.integration
@@ -28,6 +28,7 @@ def client(monkeypatch):
     monkeypatch.setenv("USD_INR", "100")
     monkeypatch.setenv("EVAL_DAILY_INR", "25")
     monkeypatch.setenv("GEMINI_API_KEY", "fake")
+    monkeypatch.setenv("GROQ_API_KEY", "fake")
 
     def provider(request):
         body = json.loads(request.content)
@@ -84,6 +85,51 @@ def test_eval_limits(client):
     row = client.portal.call(app.state.db.fetchrow, """SELECT spent_inr, used_tokens, blocked_topics
                        FROM teams WHERE is_eval AND rpm=1 ORDER BY id DESC LIMIT 1""")
     assert tuple(row) == (Decimal("0.0028"), 20, ["test"])
+
+
+def test_team_route_settings(client):
+    admin = auth("test-admin")
+    options = {"name": secrets.token_hex(12), "route_policies": {"refund": "best_quality"}}
+    team = client.post(ADMIN, headers=admin, json=options).json()
+    other = client.post(ADMIN, headers=admin, json={"name": secrets.token_hex(12)}).json()
+    url = f"{ADMIN}/{team['id']}"
+
+    def model(owner, route, requested="auto"):
+        headers = {**auth(owner["api_key"]), "X-Tomato-Route": route}
+        return client.post(CHAT, headers=headers, json={**BODY, "model": requested}).headers["x-tomato-model"]
+
+    assert model(team, "refund", "unknown") == FLASH
+    assert model(team, "refund", LITE) == LITE
+    assert model(other, "refund") == model(team, "elsewhere") == SMALL
+    for invalid in ({"a": "bad"}, {" ": "fastest"}):
+        assert client.patch(url, headers=admin, json={"route_policies": invalid}).status_code == 422
+    settings = {"policy": "best_quality", "route_policies": {CHAT: "cheapest"}}
+    assert client.patch(url, headers=admin, json=settings).status_code == 200
+    assert model(team, "") == SMALL and model(team, "refund") == FLASH
+    assert client.patch(url, headers=admin, json={"route_policies": {}}).status_code == 200
+    assert model(team, "") == FLASH
+
+
+@pytest.mark.parametrize("chaos", [False, True])
+def test_eval_fallback_one_rpm_and_actual_model_cost(client, chaos):
+    team = client.post(EVAL, json={"rpm": 1}).json()
+    headers = auth(team["api_key"])
+    if chaos:
+        headers["X-Tomato-Chaos"] = "fail-provider=gemini"
+
+    def provider(request):
+        if json.loads(request.content)["model"] == LITE:
+            return httpx.Response(429)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}],
+                                         "usage": {"prompt_tokens": 10, "completion_tokens": 10}})
+
+    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    result = client.post(CHAT, headers=headers, json=BODY)
+    assert result.status_code == 200 and result.headers["x-tomato-model"] == SMALL
+    assert client.post(CHAT, headers=headers, json=BODY).status_code == 429
+    row = client.portal.call(app.state.db.fetchrow, """SELECT spent_inr, used_tokens
+                       FROM teams WHERE is_eval AND rpm=1 ORDER BY id DESC LIMIT 1""")
+    assert tuple(row) == (Decimal("0.00053"), 20)
 
 
 def test_eval_concurrency(client, monkeypatch):

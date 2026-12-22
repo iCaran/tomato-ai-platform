@@ -24,7 +24,8 @@ MODELS = {
     SMALL: ("groq", "0.17", "0.36"),
     LARGE: ("groq", "0.33", "0.71"),
 }
-DEFAULTS = {"cheapest": SMALL, "fastest": SMALL, "best_quality": FLASH}
+# Product preference, not a benchmark. Speed ties use the cheaper model.
+QUALITY_ORDER = (FLASH, LARGE, LITE, SMALL)
 
 
 def prices(model, now=None):

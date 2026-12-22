@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -11,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from . import control, gateway
+from . import control, gateway, routing
 from .config import EVAL_DAILY_INR
 
 
@@ -38,8 +39,13 @@ async def apply_schema(conn, agent_key):
         """)
 
 
+async def configure_connection(conn):
+    await conn.set_type_codec("jsonb", schema="pg_catalog", encoder=json.dumps, decoder=json.loads)
+
+
 @asynccontextmanager
 async def lifespan(app):
+    routing.initialize(app.state)
     app.state.enable_eval_hooks = os.getenv("ENABLE_EVAL_HOOKS", "").lower() == "true"
     app.state.eval_daily_inr = os.getenv("EVAL_DAILY_INR", EVAL_DAILY_INR)
     app.state.usd_inr = os.getenv("USD_INR")
@@ -49,7 +55,7 @@ async def lifespan(app):
     app.state.dashboard_admin_password = os.getenv("DASHBOARD_ADMIN_PASSWORD")
     app.state.dashboard_demo_password = os.getenv("DASHBOARD_DEMO_PASSWORD")
     async with asyncpg.create_pool(
-        os.environ["DATABASE_URL"], min_size=1, max_size=5, timeout=10
+        os.environ["DATABASE_URL"], min_size=1, max_size=5, timeout=10, init=configure_connection
     ) as pool:
         async with pool.acquire() as conn:
             await apply_schema(conn, os.getenv("AGENT_API_KEY", ""))

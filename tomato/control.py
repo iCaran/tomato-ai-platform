@@ -11,14 +11,16 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from .config import ENDPOINTS
 
 router = APIRouter()
-COLUMNS = """id, name, policy, token_budget, budget_inr, rpm, blocked_topics,
+COLUMNS = """id, name, policy, route_policies, token_budget, budget_inr, rpm, blocked_topics,
              cache_threshold, cache_ttl, is_eval, spent_inr, used_tokens"""
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+Policy = Literal["cheapest", "fastest", "best_quality"]
 
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    policy: Literal["cheapest", "fastest", "best_quality"] = "cheapest"
+    policy: Policy = "cheapest"
+    route_policies: dict[Name, Policy] = Field(default_factory=dict, max_length=100)
     token_budget: int = Field(1_000_000, ge=0, lt=2**63)
     budget_inr: Decimal = Field(Decimal(100), ge=0, max_digits=18, decimal_places=6)
     rpm: int = Field(60, ge=1, lt=2**31)
@@ -76,10 +78,10 @@ async def create(db, team, is_eval=False):
         try:
             row = await conn.fetchrow(
                 f"""INSERT INTO teams (name, policy, token_budget, budget_inr, rpm,
-                    blocked_topics, cache_threshold, cache_ttl, is_eval)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING {COLUMNS}""",
+                    blocked_topics, cache_threshold, cache_ttl, is_eval, route_policies)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING {COLUMNS}""",
                 team.name, team.policy, team.token_budget, team.budget_inr, team.rpm,
-                team.blocked_topics, team.cache_threshold, team.cache_ttl, is_eval,
+                team.blocked_topics, team.cache_threshold, team.cache_ttl, is_eval, team.route_policies,
             )
         except asyncpg.UniqueViolationError:
             raise HTTPException(409, "Team already exists") from None
