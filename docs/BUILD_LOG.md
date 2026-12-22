@@ -155,3 +155,10 @@
 - **Problems and fixes** — The stub worker had no connection variables. Added Compose and Railway references. Updated tests for the worker environment and removed a duplicate queue patch that broke fixture cleanup. A failed Redis publish loses that event by design.
 - **Checks run** — Python 3.12 passed 142 tests including stalled and failed publishes and interrupted streams. Docker is unavailable locally. Restart and real pipeline tests are in the integration suite for CI.
 - **What to check yourself** — Open the same trace in separate demo and admin browser sessions. Compare the team ledger with the detail view, including any holds.
+
+## M7 production verification
+
+- **Built and deployed** — Railway ran e1ad29f. [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/51023853717) passed the real Redis and Postgres pipeline and restart tests. The restart test leaves a committed message unacknowledged and starts a new consumer with zero idle delay to verify replay, deduplication and fresh delivery.
+- **Problems and fixes** — The first dashboard probe returned 404 while web was deploying. After rollout it challenged anonymous visitors and admitted both configured logins. Restarted the private Railway worker after tracing a 401. The five subsequent team 20 requests each produced one row. Revoked the test key.
+- **Checks run** — One stream, one hit, one forced fallback, one topic block and one RPM denial. Admin showed the email placeholder and demo omitted the prompt. Tokens and INR matched the ledger for every team 20 trace. Recomputed all six rows at that snapshot. p50 was 24.63 ms, p95 was 683.0825 ms, errors were 3/6, hits were 1/2 eligible lookups and team 20 spend was INR 0.002874031584. Failed publishes were simulated locally, without disrupting live Redis.
+- **What to check yourself** — Open [the dashboard](https://web-production-06108bec.up.railway.app/dashboard) and [the fallback](https://web-production-06108bec.up.railway.app/dashboard/7802ae2b-96c9-4646-af1f-04687a567bdb). The summary changes as the 24-hour window advances.

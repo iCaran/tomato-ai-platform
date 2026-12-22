@@ -40,9 +40,9 @@ Work in order. Keep the code small enough to explain in a live walkthrough. For 
 
 ### 7. M7 · Trace requests and show metrics
 
-- [ ] Hand off trace events without waiting for Redis or Postgres. Have the worker drain Redis Streams into Postgres. Record route, provider, tokens, INR, latency, cache hit, fallback and outcome.
-- [ ] Serve the dashboard with p50 and p95 latency, error rate and spend by team. Test slow queue and worker failures.
-- [ ] **Live** — Match successes, streams, failures, hits and forced fallbacks to one trace each. Cross-check dashboard figures against stored traces.
+- [x] Hand off trace events without waiting for Redis or Postgres. Have the worker drain Redis Streams into Postgres. Record route, provider, tokens, INR, latency, cache hit, fallback and outcome.
+- [x] Serve the dashboard with p50 and p95 latency, error rate and spend by team. Test slow queue and worker failures.
+- [x] **Live** — Match successes, streams, failures, hits and forced fallbacks to one trace each. Cross-check dashboard figures against stored traces.
 
 ### 8. M8 · Run the refund agent
 
