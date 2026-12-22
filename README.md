@@ -15,8 +15,22 @@ With Python 3.12, install `python -m pip install -r requirements-dev.txt` and ru
 ## Gateway
 
 1. Configure GEMINI_API_KEY, GROQ_API_KEY and a random ADMIN_TOKEN on web. Keep them outside Git. For public evaluation, set a positive USD_INR conversion rate and ENABLE_EVAL_HOOKS=true. Restart web after changes.
-2. Set BASE_URL to the gateway origin. The local Compose default is http://127.0.0.1:8000. Run `python scripts/smoke.py` with the development dependencies. It creates an eval team when enabled or uses ADMIN_TOKEN to create an ordinary team. It makes ten real provider requests and leaves the team available for inspection. The script prints no keys.
-3. Point the OpenAI SDK at `BASE_URL/v1` with the issued team key. Use a [configured model](tomato/config.py) for explicit routing. Unknown names including auto use a static policy default until M2. Keep the entire assistant tool message for replay, including extra_content. Request stream_options.include_usage for a final usage-only chunk.
+2. Set BASE_URL to the gateway origin. The local Compose default is http://127.0.0.1:8000. Run `python scripts/smoke.py` with the development dependencies and ADMIN_TOKEN. The full run sends 17 real chat requests including tool turns, checks policies and forces failover in both directions. It creates an ordinary team and, when enabled, an eval team for M1. With only public access the script skips the admin checks. It prints no keys.
+3. Point the OpenAI SDK at `BASE_URL/v1` with the issued team key. Use a [configured model](tomato/config.py) for explicit routing. Keep the entire assistant tool message for replay, including extra_content. Request stream_options.include_usage for a final usage-only chunk.
+
+### Routing and recovery
+
+Unknown names including `auto` use the team's policy. For example, PATCH a team with `{"policy":"cheapest","route_policies":{"review":"best_quality","quick":"fastest"}}` and send `X-Tomato-Route: review`. The default route is `/v1/chat/completions`. A PATCH containing route_policies replaces the map. Use `{}` for the map to clear it. Known models take priority. The policy still selects the other provider's model on fallback.
+
+| Policy | How the gateway ranks models |
+| --- | --- |
+| cheapest | Sum of the standard text input and output rates, weighted equally |
+| fastest | Lowest mean duration of the last 20 successful attempts per model within five minutes, through stream completion. Measured models rank first. Price breaks ties and determines cold starts. |
+| best_quality | Configured preference for Flash, GPT-OSS 120B, Flash-Lite, then GPT-OSS 20B |
+
+Each provider gets one model and up to three attempts for 429, 5xx or transport failures. Delays start at 50 and 100 ms plus up to 50% jitter. After three failed requests to a provider within 60 seconds its circuit opens. Open providers go last and can still serve as a last resort. After 30 seconds one request can probe with a single attempt. Success closes the circuit and failure restarts the cooldown. Breakers and timings are local to the web process and reset on restart.
+
+The gateway waits for a usable stream event before sending headers. Later failures yield a sanitized SSE error followed by `[DONE]`. Inspect `X-Tomato-Provider`, `X-Tomato-Model` and `X-Tomato-Fallback` for the selected route. Send `X-Tomato-Chaos: fail-provider=gemini` or `fail-provider=groq` to simulate a 503 on each attempt for that provider without calling it or affecting its breaker. Eval RPM counts once per incoming request. Each real attempt needs its own budget reservation.
 
 ### Admin API
 
@@ -24,13 +38,14 @@ Pass `Authorization: Bearer <ADMIN_TOKEN>` to all routes below. Missing server c
 
 | Method and path | Result |
 | --- | --- |
+| GET /api/admin/breakers | Per-provider state, recent failure count, probe activity and recent mean latency by model in milliseconds |
 | POST /api/admin/teams | Accepts name and optional settings. Returns team, key_id and api_key. |
 | GET /api/admin/teams?after=0 | Up to 100 teams in ID order |
 | GET or PATCH /api/admin/teams/{id} | Read team or update any subset of settings |
 | GET or POST /api/admin/teams/{id}/keys | List IDs and timestamps or issue a new key |
 | DELETE /api/admin/teams/{id}/keys/{key_id} | Revoke a key, including the initial key |
 
-Settings are policy (cheapest, fastest or best_quality), token_budget, budget_inr, rpm, blocked_topics, cache_threshold (0–1) and cache_ttl (seconds). M1 stores these settings. Ordinary team enforcement, cache and topic checks come in M3–M5.
+Settings are policy (cheapest, fastest or best_quality), route_policies, token_budget, budget_inr, rpm, blocked_topics, cache_threshold (0–1) and cache_ttl (seconds). Ordinary team budget enforcement, cache and topic checks come in M3–M5.
 
 ### Public eval
 

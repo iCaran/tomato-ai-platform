@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 from openai import APIStatusError, OpenAI
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tomato.config import LITE, MODELS, SMALL
+from tomato.config import FLASH, LITE, MODELS, SMALL
 
 TOOL = {"type": "function", "function": {
     "name": "lookup", "description": "Get order status",
@@ -34,7 +34,7 @@ def run(client):
         headers = raw.headers
         check(headers["x-tomato-provider"] == provider and headers["x-tomato-model"] == model
               and headers["x-tomato-trace-id"] and headers["x-tomato-cache"]
-              and headers["x-tomato-fallback"], "Missing or incorrect routing headers")
+              and headers["x-tomato-fallback"] == "false", "Missing or incorrect routing headers")
         reply = raw.parse()
         check("OK" in (reply.choices[0].message.content or "").upper(), "Unexpected reply")
         print(f"{provider} normal OK, headers OK, tokens={reply.usage.total_tokens}")
@@ -64,6 +64,63 @@ def run(client):
             print(f"{provider} -> {MODELS[target][0]} streamed lookup(3) -> shipped")
 
 
+def routing_checks(http, admin, team, client):
+    path = "/api/admin/breakers"
+    check(http.get(path).status_code == 401, "Breakers must require admin")
+
+    def snapshot():
+        result = http.get(path, headers=admin)
+        result.raise_for_status()
+        return result.json()
+
+    def states():
+        return {k: v["state"] for k, v in snapshot().items()}
+
+    closed = {"gemini": "closed", "groq": "closed"}
+    check(states() == closed, "Breakers not initially closed")
+    url = f"/api/admin/teams/{team['id']}"
+    settings = {"policy": "cheapest", "route_policies": {"review": "best_quality", "quick": "fastest"}}
+    http.patch(url, headers=admin, json=settings).raise_for_status()
+    chat = client.chat.completions.with_raw_response
+
+    def reply(model, expected, headers=None):
+        raw = chat.create(model=model, messages=PROMPT, extra_headers=headers, max_tokens=512)
+        chosen = raw.headers["x-tomato-model"]
+        check(chosen in MODELS and chosen == expected
+              and raw.headers["x-tomato-provider"] == MODELS[chosen][0]
+              and raw.headers["x-tomato-fallback"] == "false", "Unexpected policy result")
+        check("OK" in (raw.parse().choices[0].message.content or "").upper(), "Bad policy reply")
+        return chosen
+
+    for policy, route, expected in [("cheapest", "", SMALL), ("best_quality", "review", FLASH),
+                                    ("fastest", "quick", None)]:
+        if policy == "fastest":
+            measured = {m: ms for v in snapshot().values() for m, ms in v["mean_latency_ms"].items()}
+            check(len(measured) >= 2, "Missing latency samples")
+            expected = min(measured, key=measured.get)
+        chosen = reply("auto", expected, {"X-Tomato-Route": route} if route else {})
+        print(f"auto {policy} -> {chosen}")
+
+    for primary, fallback in [(LITE, SMALL), (SMALL, LITE)]:
+        provider, other = MODELS[primary][0], MODELS[fallback][0]
+        raw = chat.create(model=primary, messages=LOOKUP, tools=[TOOL], tool_choice="required",
+                          stream=True, stream_options={"include_usage": True}, max_tokens=512,
+                          extra_headers={"X-Tomato-Chaos": f"fail-provider={provider}"})
+        check(raw.headers["x-tomato-model"] == fallback and raw.headers["x-tomato-provider"] == other
+              and raw.headers["x-tomato-fallback"] == "true", "Incorrect chaos routing")
+        parts = list(raw.parse())
+        choices = [choice for part in parts for choice in part.choices]
+        calls = [call for c in choices for call in c.delta.tool_calls or []]
+        check(parts[-1].usage and choices[-1].finish_reason == "tool_calls"
+              and "".join(c.function.name or "" for c in calls) == "lookup"
+              and json.loads("".join(c.function.arguments or "" for c in calls)) == {"id": 3},
+              "Invalid fallback tool stream")
+        reply(primary, primary)
+        print(f"chaos {provider} -> {other} streamed lookup(3), {provider} healthy next call")
+    check(states() == closed, "Unexpected breaker state after chaos")
+    print("admin breakers -> both closed")
+
+
 def main():
     load_dotenv()
     origin = os.environ["BASE_URL"].rstrip("/").removesuffix("/v1")
@@ -72,24 +129,33 @@ def main():
         check(bad.status_code == 401 and bad.json()["error"]["type"] == "authentication_error",
               "Expected 401 for an invalid key")
         print("invalid key -> 401")
+        admin = {"Authorization": "Bearer " + os.getenv("ADMIN_TOKEN", "")}
         providers = http.get("/api/eval/providers")
         if providers.status_code == 200:
             names = providers.json()["providers"]
             check(set(names) == {"gemini", "groq"}, "Unexpected providers")
             print("eval providers:", ", ".join(names))
             team = http.post("/api/eval/team", json={})
+            team.raise_for_status()
+            with OpenAI(api_key=team.json()["api_key"], base_url=origin + "/v1",
+                        timeout=90, max_retries=0) as client:
+                run(client)
+            if not os.getenv("ADMIN_TOKEN"):
+                print("M2 skipped, set ADMIN_TOKEN for policy and breaker checks")
+                return
         else:
             check(providers.status_code == 404 and http.post("/api/eval/team").status_code == 404,
                   "Unexpected eval route status")
             print("eval routes -> 404")
             check(os.getenv("ADMIN_TOKEN"), "Set ADMIN_TOKEN when eval hooks are off")
-            team = http.post("/api/admin/teams", json={"name": f"smoke-{uuid4()}"},
-                             headers={"Authorization": "Bearer " + os.environ["ADMIN_TOKEN"]})
+        team = http.post("/api/admin/teams", json={"name": f"smoke-{uuid4()}"}, headers=admin)
         team.raise_for_status()
-        print("team created")
+        print(f"admin smoke team {team.json()['id']} created")
         with OpenAI(api_key=team.json()["api_key"], base_url=origin + "/v1",
                     timeout=90, max_retries=0) as client:
-            run(client)
+            if providers.status_code == 404:
+                run(client)
+            routing_checks(http, admin, team.json(), client)
 
 
 if __name__ == "__main__":
