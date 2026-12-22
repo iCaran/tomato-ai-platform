@@ -234,7 +234,7 @@
 - **Tests** — Python 3.12 passed 179 local tests with 16 integration tests deselected. GitHub Actions passed on f4c0063 including integration tests.
 - **What to check yourself** — Reconcile the earlier hold against provider records. Time 50 uncached streams with upstream spans to evaluate G2. Review the printed checklist for admin operations, queue failures, private data and the separate refund service.
 
-### Local stream load
-- Built a 50-way ASGI test with unique responses and a barrier to prove overlap. Docker was unavailable so storage uses local stand-ins.
-- The first mock omitted finish_reason and triggered a stream error. Added the stop event and counted timer overshoot as overhead. Gateway p95 was 29.06 ms, below the threshold.
-- Check by running python -m scripts.load. Compare with a separate real-storage run before extrapolating to Railway.
+### Load-test rollback
+- Built a local 50-stream benchmark in 34a15f7. Added the missing finish_reason to the mock after the first attempt failed. All 50 replies matched. Gateway p95 was 29.06 ms with in-memory storage, excluding the provider barrier and scheduled delays.
+- Stopped and reverted the benchmark and README after two 34/36 live runs. The first reported an SSE error and trace mismatch (0e4dc6c1-a3ee-4d9a-b057-e8cb94b89030). The second reported an incomplete answer during G2 and a hold (647d94e1-c9ec-45d8-9404-ad2641206836). The image excludes scripts and docs, so causation is unproven. Set public hooks back to false.
+- Check both traces against provider records and establish a stable live baseline before retrying. Hindi, MCP and admin work did not start.
