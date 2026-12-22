@@ -49,7 +49,13 @@ def require(ok, reason):
 def status(r, expected=200):
     trace = r.headers.get("x-tomato-trace-id", "")
     ref = trace if re.fullmatch("[0-9a-f-]{36}", trace) else "-"
-    require(r.status_code == expected, f"HTTP {r.status_code}, expected {expected}, trace={ref}")
+    reason = ""
+    if r.status_code == 429 and expected != 429:
+        for label in ("Key rpm exceeded", "Team token_budget exceeded", "Team budget_inr exceeded",
+                      "Daily eval spend ceiling reached", "Provider rate limit exceeded"):
+            if label in r.text:
+                reason = " " + label
+    require(r.status_code == expected, f"HTTP {r.status_code}{reason}, expected {expected}, trace={ref}")
 
 
 def parse_stream(r):
@@ -160,9 +166,11 @@ async def trace_details(http, r):
     tokens, cost = int(d["Tokens"]), float(d["INR"])
     require(d["Latency"].endswith(" ms") and float(d["Latency"][:-3]) >= 0, "bad latency")
     if r.is_success:
-        paid = r.extensions["tokens"]
-        require((tokens >= paid and cost > 0 if paid else tokens == cost == 0)
-                and d["Includes hold"] == "False", "trace accounting mismatch")
+        paid = r.extensions.get("tokens")
+        require(d["Includes hold"] == "False", f"outstanding hold, trace tokens={tokens}, INR={cost}")
+        if paid is not None:
+            require(tokens >= paid and cost > 0 if paid else tokens == cost == 0,
+                    f"trace accounting mismatch, trace tokens={tokens}, INR={cost}")
     return d
 
 
@@ -437,20 +445,22 @@ async def grade(http):
     with check("M7 trace for every chat") as out:
         require(len({UUID(r.headers["x-tomato-trace-id"]) for r in records}) == len(records) > 0,
                 "missing or reused trace ID")
-        teams, times = {}, []
+        teams, times, errors = {}, [], []
         for pos in range(0, len(records), 10):
             group = records[pos:pos+10]
             details = await asyncio.gather(*(trace_details(http, r) for r in group), return_exceptions=True)
             for r, detail in zip(group, details):
                 if isinstance(detail, Exception):
-                    out.append(evidence(r))
-                    raise detail
+                    reason = str(detail) if isinstance(detail, Failure) else type(detail).__name__
+                    errors.append(f"{evidence(r)} {reason}")
+                    continue
                 owner = r.extensions["owner"]
                 if owner in keys:
                     require(teams.setdefault(owner, detail["Team"]) == detail["Team"]
                             and re.fullmatch(r"Team \d+", detail["Team"]), "wrong trace team")
                 if owner == "load" and detail["Cache"] == "hit":
                     times.append(float(detail["Latency"][:-3]))
+        require(not errors, f"{len(errors)} trace errors: " + " / ".join(errors[:5]))
         require(len(set(teams.values())) == len(teams), "shared team across keys")
         out.append(f"{len(records)} unique traces, {len(teams)} teams")
         if len(times) == 50:

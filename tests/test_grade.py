@@ -65,6 +65,37 @@ def test_wrong_reason_and_charged_cache_hit_fail():
         grade.completion(r, stream=True, tool=True, cache="hit")
 
 
+def test_only_known_limit_reasons_are_printed():
+    r = httpx.Response(429, text="Provider rate limit exceeded: private-fixture")
+    with pytest.raises(grade.Failure, match="Provider rate limit exceeded") as exc:
+        grade.status(r)
+    assert "private-fixture" not in str(exc.value)
+
+
+def test_trace_with_unsettled_hold_is_flagged():
+    r = stream(START, END, USAGE)
+    grade.completion(r, stream=True, tool=True)
+    trace = str(uuid4())
+    r.headers["x-tomato-trace-id"] = trace
+    r.extensions["stream"] = True
+    fields = {"Trace ID": trace, "HTTP status": 200, "Fallback": True, "Provider": "gemini",
+              "Model": grade.LITE, "Outcome": "ok", "Streaming": True, "Cache": "bypass",
+              "Latency": "12 ms", "Tokens": 100, "INR": 0.1, "Includes hold": True}
+
+    def handler(request):
+        assert request.url.path == "/dashboard/" + trace
+        return httpx.Response(200, text="".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in fields.items()))
+
+    async def run():
+        async with httpx.AsyncClient(base_url="https://test", transport=httpx.MockTransport(handler)) as client:
+            return await grade.trace_details(client, r)
+
+    with pytest.raises(grade.Failure, match="outstanding hold"):
+        asyncio.run(run())
+    fields["Includes hold"] = False
+    assert asyncio.run(run())["Tokens"] == "100"
+
+
 def test_bad_hooks_report_failure_without_leaking_or_calling_private_routes(capsys):
     seen = []
 

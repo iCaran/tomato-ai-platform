@@ -91,6 +91,8 @@ Eval teams start with 20,000 lifetime tokens. Only single-choice text and local 
 
 The ten-request burst mixes uncached streams and ordinary completions. A separate burst replays 50 concurrent streams on a warmed key and reports nearest-rank p95 from their server traces. This measures the cached path only. Measuring live provider overhead requires separate timing inside the gateway.
 
+On 22 December 2026 the hosted gateway running f4c0063 passed 36 public checks across 94 chat traces. Ten distinct uncached replies completed in 5.40 seconds. All 50 warmed SSE replays matched with zero usage. Cached server p95 was **151.56 ms**, above 50 ms. The G2 provider-excluded target remains unverified. The dashboard reports end-to-end latency and the grader does not subtract an estimated provider time.
+
 ## Railway
 
 1. Open the existing production project. Reuse the online pgvector and Redis services. For a new project, add a pgvector template with the stock pgvector/pgvector entrypoint and a Railway Redis service. Keep the names `pgvector` and `Redis`.
