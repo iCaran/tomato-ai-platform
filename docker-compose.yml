@@ -46,6 +46,7 @@ services:
     <<: *app
     command: python -m tomato worker
     environment:
+      GATEWAY_BASE_URL: http://web:8000
       DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
       REDIS_URL: redis://redis:6379/0
     depends_on:

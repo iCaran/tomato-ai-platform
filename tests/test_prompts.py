@@ -1,0 +1,63 @@
+import asyncio
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from scripts.refund_eval import CASES, TEMPLATES
+from tomato import evals, prompts, web
+from tomato.config import LITE, SMALL
+
+
+def test_dataset_and_render():
+    assert len(dict(CASES)) == len(CASES) == 20
+    for msg, expected in CASES:
+        for template in TEMPLATES:
+            assert expected in template and prompts.render(template, {"message": msg}).endswith(msg)
+    for bad in [{}, {"x": 5}, {"x": "a", "z": "b"}]:
+        with pytest.raises(HTTPException):
+            prompts.render("{x}", bad)
+
+
+def test_comparison(monkeypatch):
+    db = AsyncMock()
+    for key, value in dict(db=db, admin_token="token", dashboard_admin_password="a",
+                           dashboard_demo_password="b", redis=AsyncMock()).items():
+        monkeypatch.setattr(web.app.state, key, value, raising=False)
+    client = TestClient(web.app)
+    url = "/dashboard/runs/1"
+    admin = ("admin", "a")
+    demo = ("demo", "b")
+    assert client.post("/api/admin/runs", json={}).status_code == 401
+    client.headers.update({"Authorization": "Bearer token"})
+    data = dict(prompt="p", dataset="d", team_id=1)
+    db.fetchrow.return_value = dict(**data, versions=["a {x}", "b {x}"],
+        cases=[dict(variables={"x": "private"}, expected="yes")])
+    assert client.post("/api/admin/runs", json=dict(**data, models=[LITE, LITE])).status_code == 400
+    db.fetchval.return_value = 1
+    assert client.post("/api/admin/runs", json=data).status_code == 202
+    web.app.state.redis.xadd.assert_awaited_once()
+    db.fetchrow.return_value.update(versions=[1,2], models=[LITE,SMALL], live=1, finished=True)
+    db.fetch.return_value = [dict(version=v, model=m, num=1, answer=" yes " if v==1 else "<bad>",
+        error=None, ms=42, cost=0.25, held=False) for v in [1,2] for m in [LITE,SMALL]]
+    html = client.get(url, auth=admin).text
+    assert "100.0%" in html and "&lt;bad&gt;" in html and "Promote v2" in html
+    assert "42.0 ms" in html and "₹0.250000" in html
+    html = client.get(url, auth=demo).text
+    assert "private" not in html and "Promote" not in html
+    assert client.post(url+"/2", auth=admin).status_code == 403
+    client.headers["sec-fetch-site"] = "same-origin"
+    assert client.post(url+"/2", auth=demo).status_code == 403
+    db.fetchval.side_effect = ["p", 2]
+    assert client.post(url+"/2", auth=admin, follow_redirects=False).status_code == 303
+
+
+def test_eval_errors():
+    client = AsyncMock()
+    for code in [200, 429]:
+        client.post.return_value = httpx.Response(code)
+        answer, error, ms, trace = asyncio.run(evals.evaluate(client, "test", LITE, "text"))
+        assert answer is None and error and ms >= 0
+        assert client.post.call_args.kwargs["headers"]["Cache-Control"] == "no-store"

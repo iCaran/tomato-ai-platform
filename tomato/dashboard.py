@@ -44,7 +44,8 @@ def page(role, content):
     border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}}td,th{{padding:12px 16px;
     border-bottom:1px solid #eee}}a,.ok{{color:#00654f}}strong{{color:#b43822}}
     dl{{padding:20px;display:grid;grid-template-columns:30% 70%;gap:10px 0}}dd{{overflow-wrap:anywhere;margin:0}}
-    </style><header><a href="/dashboard">● Tomato</a><span>Gateway &nbsp; / &nbsp; {role}</span></header>
+    button{{background:#00654f;color:white;padding:8px 14px;border:0;border-radius:6px;cursor:pointer}}
+    </style><header><a href="/dashboard">● Tomato</a><a href="/dashboard/runs">Evaluations</a><span>Gateway &nbsp; / &nbsp; {role}</span></header>
     {content}</html>""",
     headers={"Cache-Control": "private, no-store", "Content-Security-Policy":
              "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"})

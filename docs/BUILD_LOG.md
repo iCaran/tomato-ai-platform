@@ -162,3 +162,10 @@
 - **Problems and fixes** — The first dashboard probe returned 404 while web was deploying. After rollout it challenged anonymous visitors and admitted both configured logins. Restarted the private Railway worker after tracing a 401. The five subsequent team 20 requests each produced one row. Revoked the test key.
 - **Checks run** — One stream, one hit, one forced fallback, one topic block and one RPM denial. Admin showed the email placeholder and demo omitted the prompt. Tokens and INR matched the ledger for every team 20 trace. Recomputed all six rows at that snapshot. p50 was 24.63 ms, p95 was 683.0825 ms, errors were 3/6, hits were 1/2 eligible lookups and team 20 spend was INR 0.002874031584. Failed publishes were simulated locally, without disrupting live Redis.
 - **What to check yourself** — Open [the dashboard](https://web-production-06108bec.up.railway.app/dashboard) and [the fallback](https://web-production-06108bec.up.railway.app/dashboard/7802ae2b-96c9-4646-af1f-04687a567bdb). The summary changes as the 24-hour window advances.
+
+## M6 registry and evaluation worker
+
+- **Built** — Atomic append and live selection, strict single-pass substitution, immutable case sets, queued comparisons and admin promotion. Committed both prompts and 20 synthetic examples before any paid run. Use one request per provider at a time and alternate the version order.
+- **Problems and fixes** — Normal routing can substitute a model and semantic caching can reuse a previous version. Pin evaluation models and bypass cache for both evaluations and registered prompts. Added the gateway URL to worker settings. Postgres keeps unfinished work if a Redis notification is lost.
+- **Checks run** — Python 3.12 local tests covered rendering, model pinning, the matrix, dashboard permissions and failures. Live measurements follow separately.
+- **What to check yourself** — Review the labels in scripts/refund_eval.py and compare both templates with your support taxonomy.

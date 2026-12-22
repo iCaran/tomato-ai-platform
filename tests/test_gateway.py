@@ -658,3 +658,35 @@ def test_publish_failure_and_stall(setup, caplog):
 
     asyncio.run(check())
     assert "Trace publish failed" in caplog.text and "private" not in caplog.text
+
+
+def test_live_prompt(setup):
+    client, state = setup
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    team = state.db.fetchrow.return_value
+    state.db.fetchrow.side_effect = [team, dict(live=1, template="A {x}"), team, dict(live=2, template="B {x}")]
+    for v in (1, 2):
+        r = client.post(CHAT, json={"model": config.SMALL, "tomato_prompt": {
+            "name": "demo", "variables": {"x": "{x} me@example.org"}}})
+        assert r.headers["x-tomato-prompt-version"] == str(v)
+        assert "tomato_prompt" not in seen[-1]
+        assert seen[-1]["messages"][0]["content"] == "AB"[v-1] + " {x} [EMAIL]"
+
+
+def test_pin_disables_fallback(setup):
+    client, state = setup
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(503)
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    assert client.post(CHAT, json=BODY, headers={"x-tomato-pin-model": "true"}).status_code == 502
+    assert calls == [config.ENDPOINTS["gemini"]] * 3

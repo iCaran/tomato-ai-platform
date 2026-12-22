@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from redis.exceptions import RedisError
 
-from . import cache, guards, limits, routing, tracing
+from . import cache, guards, limits, routing, tracing, prompts
 from .config import ENDPOINTS, IMPORTED_SIGNATURE, MODELS, PRIVATE_FIELDS
 from .control import admin, bearer, digest
 
@@ -292,6 +292,8 @@ async def dispatch(state, body, team, headers, chaos, route="", bypass=False, tr
 async def route_chat(state, body, team, headers, chaos):
     candidates = routing.rank(state, body["model"], team["policy"])
     primary = next(iter(candidates))
+    if team.get("pin_model") and body["model"] in MODELS:
+        candidates = {primary: body["model"]}
     if body["model"] in MODELS and not getattr(state, f"{primary}_api_key"):
         raise HTTPException(503, "Provider is not configured")
     failure = HTTPException(503, "No provider available")
@@ -419,12 +421,18 @@ async def completions(request: Request):
             raise HTTPException(401, "Invalid API key")
         trace.update(team_id=team["id"], route=tracing.preview(route))
         original = await request.json()
+        if isinstance(original, dict) and "tomato_prompt" in original:
+            await prompts.expand(state.db, original, headers)
+        if request.headers.get("x-tomato-pin-model") == "true":
+            team = {**team, "pin_model": True}
         body = guards.redact(original)
         validate(body)
         trace.update(streaming=body.get("stream", False),
                      prompt=tracing.preview(body["messages"][-1].get("content"))
                      if body["messages"][-1]["role"] == "user" else "")
-        bypass = body != original or "no-" in request.headers.get("cache-control", "").lower()
+        # Similar wording across versions must never replay a previous release.
+        bypass = ("x-tomato-prompt-version" in headers or body != original
+                  or "no-" in request.headers.get("cache-control", "").lower())
         source = dispatch(state, body, team, headers, request.headers.get("x-tomato-chaos"), route, bypass, trace)
         # Do not commit HTTP headers until a provider yields a usable response.
         first = await anext(source)

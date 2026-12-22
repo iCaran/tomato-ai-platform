@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from . import control, gateway, routing, tracing, dashboard
+from . import control, gateway, routing, tracing, dashboard, prompts
 from .config import EVAL_DAILY_INR
 
 
@@ -71,6 +71,7 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(tracing.TraceRequests)
+app.include_router(prompts.router)
 app.include_router(dashboard.router)
 app.include_router(control.router)
 app.include_router(gateway.router)

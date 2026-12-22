@@ -77,3 +77,34 @@ CREATE TABLE IF NOT EXISTS traces (
     detail jsonb NOT NULL
 );
 CREATE INDEX IF NOT EXISTS traces_recent ON traces(at DESC);
+
+CREATE TABLE IF NOT EXISTS prompts (
+    name text PRIMARY KEY,
+    versions text[] NOT NULL,
+    live integer NOT NULL DEFAULT 1 CHECK (live BETWEEN 1 AND cardinality(versions))
+);
+CREATE TABLE IF NOT EXISTS datasets (
+    name text PRIMARY KEY,
+    cases jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS runs (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    prompt text NOT NULL REFERENCES prompts(name),
+    dataset text NOT NULL REFERENCES datasets(name),
+    versions integer[] NOT NULL,
+    models text[] NOT NULL,
+    team_id bigint NOT NULL REFERENCES teams(id),
+    key_id bigint,
+    finished boolean NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS results (
+    run_id bigint REFERENCES runs(id),
+    version integer,
+    model text,
+    num integer,
+    answer text,
+    error text,
+    ms double precision NOT NULL,
+    trace_id uuid,
+    PRIMARY KEY (run_id, version, model, num)
+);

@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 from redis.exceptions import ResponseError
 
+from . import evals
 from .tracing import STREAM
 
 GROUP = "postgres"
@@ -52,12 +53,18 @@ async def run():
     async with asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=0, max_size=2,
                                    timeout=10, command_timeout=15) as db, Redis.from_url(
             os.environ["REDIS_URL"], decode_responses=True, protocol=2) as redis:
-        while True:
-            try:
-                await drain(db, redis, consumer)
-            except Exception as exc:
-                logging.warning("Trace consumer retry after %s", type(exc).__name__)
-                await asyncio.sleep(2)
+        async def consume(fn):
+            while True:
+                try:
+                    await fn(db, redis, consumer)
+                except Exception as exc:
+                    logging.warning("%s retry after %s", fn.__module__, type(exc).__name__)
+                    await asyncio.sleep(2)
+
+        async with asyncio.TaskGroup() as group:
+            group.create_task(consume(drain))
+            if os.getenv("GATEWAY_BASE_URL"):
+                group.create_task(consume(evals.drain))
 
 
 @asynccontextmanager
