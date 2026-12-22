@@ -51,7 +51,7 @@ Settings are policy (cheapest, fastest or best_quality), route_policies, token_b
 
 GET /api/eval/providers lists provider names. POST /api/eval/team returns only api_key. Optional fields are rpm (default 10, maximum 60), budget_inr (default 5, maximum 25) and blocked_topics. Turning the flag off hides both routes and disables issued eval keys.
 
-Eval teams start with 20,000 lifetime tokens. Redis counts requests per key for 60 seconds from the first call. Only single-choice text and local functions are allowed. Output is capped at 512 tokens and encoded requests at 16 KiB. Postgres reserves a conservative prompt estimate plus capped output against both team limits and EVAL_DAILY_INR (₹25 by default across all eval teams per UTC day). Reservations can reject requests near the limit. Successful calls settle at configured standard text prices using provider counts. Missing usage or an interrupted call can leave the full reservation charged. This is an application budget estimate, not an invoice. Disable the flag outside evaluation windows.
+Eval teams start with 20,000 lifetime tokens. Only single-choice text and local functions are allowed. Output is capped at 512 tokens and encoded requests at 16 KiB. Postgres reserves a conservative prompt estimate plus capped output against both team limits and EVAL_DAILY_INR (₹25 by default across all eval teams per UTC day). Reservations can reject requests near the limit. Successful calls settle at configured standard text prices using provider counts. Missing usage or an interrupted call can leave the full reservation charged. This is an application budget estimate, not an invoice. Disable the flag outside evaluation windows.
 
 ## Railway
 

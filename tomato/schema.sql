@@ -32,3 +32,17 @@ CREATE TABLE IF NOT EXISTS eval_spend (
     day date PRIMARY KEY,
     spent_inr numeric NOT NULL
 );
+CREATE TABLE IF NOT EXISTS request_usage (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    trace_id uuid NOT NULL,
+    team_id bigint NOT NULL REFERENCES teams(id),
+    key_id bigint NOT NULL,
+    model text NOT NULL,
+    prompt_tokens bigint NOT NULL,
+    completion_tokens bigint NOT NULL,
+    usd_inr numeric NOT NULL,
+    cost_inr numeric NOT NULL,
+    reserved boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS usage_trace ON request_usage(team_id, trace_id);

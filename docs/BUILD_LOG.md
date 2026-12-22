@@ -84,3 +84,11 @@
 - **Problems and fixes** — The initial run on team 3 timed out waiting for the quality route. A direct Flash probe also exceeded 30 seconds. The SDK's 90-second timeout matched one gateway read. A focused run on team 4 with a longer timeout passed. Set the smoke client's timeout to 600 seconds to accommodate up to six 90-second reads and kept SDK retries off. Gateway timeouts are unchanged.
 - **Checks run** — [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/50983504210) passed 71 tests and the Compose checks. The complete live run on team 5 passed. Invalid auth returned 401 and both public eval hooks returned 404. All four tool continuations returned shipped. Cheapest and fastest selected openai/gpt-oss-20b, and best_quality selected gemini-3.8-flash. Failing either provider streamed lookup(3) from the other with usage and the fallback header. Each next direct request succeeded. Both admin breaker states ended closed. Trip, cooldown, failed probe, disconnect and recovery were exercised with controlled upstreams in tests.
 - **What to check yourself** — Review smoke teams 3–5, compare recent model timings after warm-up, and choose client timeouts with the gateway retry budget in mind. Leave eval hooks disabled outside evaluation windows.
+
+## M3 usage and limits
+
+- **Built** — Added a Redis Lua sliding window and per-attempt Postgres ledger. Locked team balances during reservation and settled provider counts at the routed price. Added admin lookup by trace.
+- **Problems and fixes** — Disconnect cancellation lost the final usage frame. Drain the upstream even after socket failure. The local Redis emulator needed Lua support, so installed lupa locally.
+- **Decisions** — Default ordinary output to 4096 and reduce it to fit both balances. Retain uncertain holds. README explains estimation error and concurrency.
+- **Checks run** — Python 3.12 passed 64 unit tests and 10 local integration tests with portable Postgres and fake Redis. CI covers pgvector and real Redis.
+- **What to check yourself** — Review output defaults, USD_INR and unresolved reservations before increasing budgets.

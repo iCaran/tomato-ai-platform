@@ -171,8 +171,8 @@ async def attempt(state, body, provider, key, inject, include_usage, team, heade
     if inject:
         upstream = nullcontext(httpx.Response(503))
     else:
-        if team["is_eval"]:
-            settle = await limits.reserve(state, team, body)
+        body = deepcopy(body)
+        settle = await limits.reserve(state, team, body, headers["x-tomato-trace-id"])
         upstream = state.http.stream(
             "POST", ENDPOINTS[provider], json=body, headers={"Authorization": f"Bearer {key}"}
         )
@@ -212,8 +212,7 @@ async def dispatch(state, body, team, headers, chaos):
     primary = next(iter(candidates))
     if body["model"] in MODELS and not getattr(state, f"{primary}_api_key"):
         raise HTTPException(503, "Provider is not configured")
-    if team["is_eval"]:
-        await limits.check_rpm(state, team)
+    await limits.check_rpm(state, team, headers["x-tomato-trace-id"])
     failure = HTTPException(503, "No provider available")
     sent = False
     attempted = False
@@ -293,9 +292,20 @@ class ChatStream(StreamingResponse):
         super().__init__(chunks(), headers=headers, media_type="text/event-stream")
 
     async def __call__(self, scope, receive, send):
-        # A disconnect during ASGI send must release the provider and any probe.
+        # Keep reading through the final usage frame after the socket closes.
+        # Starlette's usual disconnect listener would cancel the upstream iterator.
+        connected = True
+
+        async def forward(message):
+            nonlocal connected
+            if connected:
+                try:
+                    await send(message)
+                except OSError:
+                    connected = False
+
         async with aclosing(self.source):
-            await super().__call__(scope, receive, send)
+            await self.stream_response(forward)
 
 
 @router.get("/api/admin/breakers", dependencies=[Depends(admin)])
@@ -336,6 +346,7 @@ async def completions(request: Request):
         await source.aclose()
         return first
     except HTTPException as exc:
+        headers.update(exc.headers or {})
         status, message = exc.status_code, exc.detail
     except DEPENDENCY_ERRORS:
         status, message = 503, "Gateway storage unavailable"

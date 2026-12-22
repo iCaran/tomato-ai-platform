@@ -147,3 +147,70 @@ def test_eval_concurrency(client, monkeypatch):
     assert sorted(r.status_code for r in results) == [200, 429]
     monkeypatch.setattr(app.state, "usd_inr", "")
     assert client.post(CHAT, json=BODY, headers=headers[0]).status_code == 503
+
+
+def test_rpm_burst_and_budgets(client):
+    admin = auth("test-admin")
+    team = client.post(ADMIN, headers=admin, json={"name": secrets.token_hex(12), "rpm": 2}).json()
+    url = f"{ADMIN}/{team['id']}"
+    headers = auth(team["api_key"])
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(lambda _: client.post(CHAT, headers=headers, json=BODY), range(8)))
+    assert sorted(r.status_code for r in results) == [200]*2 + [429]*6
+    for r in results:
+        if r.status_code == 429:
+            assert 1 <= int(r.headers["retry-after"]) <= 60
+            assert "rpm" in r.json()["error"]["message"]
+    # Age one entry without sleeping. Only one new request should fit.
+    redis = app.state.redis
+    key = f"rpm:{team['key_id']}"
+    oldest = client.portal.call(redis.zrange, key, 0, 0)[0]
+    client.portal.call(redis.zadd, key, {oldest: 1})
+    assert client.post(CHAT, headers=headers, json=BODY).status_code == 200
+    assert client.post(CHAT, headers=headers, json=BODY).status_code == 429
+    second = auth(client.post(url + "/keys", headers=admin).json()["api_key"])
+    assert client.post(CHAT, headers=second, json=BODY).status_code == 200
+    for field, value in [("budget_inr", "0.000001"), ("token_budget", 80)]:
+        client.patch(url, headers=admin, json={"rpm": 10, "budget_inr": 10, field: value})
+        r = client.post(CHAT, headers=second, json=BODY)
+        assert r.status_code == 429 and field in r.json()["error"]["message"]
+        assert r.json()["error"]["type"] == "rate_limit_error"
+    assert client.get(url, headers=admin).json()["used_tokens"] == 80
+
+
+def test_team_usage(client):
+    admin = auth("test-admin")
+    team = client.post(ADMIN, headers=admin, json={"name": secrets.token_hex(12)}).json()
+    url = f"{ADMIN}/{team['id']}"
+    for i, stream in enumerate([False, True], 1):
+        r = client.post(CHAT, headers=auth(team["api_key"]), json={
+            **BODY, "stream": stream, "max_tokens": 512, "stream_options": {"include_usage": True}})
+        usage = (json.loads(r.text.splitlines()[2][6:]) if stream else r.json())["usage"]
+        path = url + "/usage/" + r.headers["x-tomato-trace-id"]
+        assert client.get(path).status_code == 401
+        row, = client.get(path, headers=admin).json()
+        assert not row["reserved"] and Decimal(row["cost_inr"]) == Decimal("0.0028")
+        assert row["prompt_tokens"] + row["completion_tokens"] == usage["total_tokens"]
+        saved = client.get(url, headers=admin).json()
+        assert saved["used_tokens"] == i * usage["total_tokens"]
+        assert Decimal(str(saved["spent_inr"])) == i * Decimal("0.0028")
+
+
+def test_concurrent_team_hold(client):
+    admin = auth("test-admin")
+    team = client.post(ADMIN, headers=admin, json={"name": secrets.token_hex(12), "token_budget": 500}).json()
+    url = f"{ADMIN}/{team['id']}"
+    second = client.post(url + "/keys", headers=admin).json()
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content)["max_tokens"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda k: client.post(CHAT, headers=auth(k["api_key"]), json=BODY),
+                                [team, second]))
+    assert sorted(r.status_code for r in results) == [200, 429]
+    assert len(calls) == 1 and 0 < calls[0] < 500
+    assert client.get(url, headers=admin).json()["used_tokens"] == 500

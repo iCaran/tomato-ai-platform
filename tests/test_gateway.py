@@ -24,6 +24,8 @@ def setup(monkeypatch):
     state = web.app.state
     routing.initialize(state)
     monkeypatch.setattr(gateway, "backoff", AsyncMock())
+    monkeypatch.setattr(limits, "check_rpm", AsyncMock())
+    monkeypatch.setattr(limits, "reserve", AsyncMock(return_value=AsyncMock()))
     db = AsyncMock()
     team = dict(id=1, key_id=2, is_eval=False, rpm=10, policy="cheapest")
     db.fetchrow.return_value = team
@@ -379,7 +381,7 @@ def test_only_one_probe_while_streaming_and_release_on_disconnect(setup):
     async def check():
         def stream():
             return gateway.dispatch(state, {**BODY, "stream": True}, state.db.fetchrow.return_value,
-                                    {}, None)
+                                    {"x-tomato-trace-id": "test"}, None)
 
         probe, other = stream(), stream()
         await anext(probe)
@@ -436,3 +438,25 @@ def test_sse_commit_boundary(setup, started, failure):
         assert calls == [config.LITE] * 3 + [config.SMALL] and len(closed) == 3
         assert result.text == final + "data: [DONE]\n\n"
     assert len(state.breakers["gemini"].failures) == 1
+
+
+def test_abandoned_stream_drains_usage(setup, monkeypatch):
+    _, state = setup
+    settle = AsyncMock()
+    monkeypatch.setattr(limits, "reserve", AsyncMock(return_value=settle))
+    data = gateway.event({"choices": [{"delta": {"content": "ok"}}]})
+    data += gateway.event({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+    data += gateway.event({"choices": [], "usage": USAGE}) + "data: [DONE]\n\n"
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=data)))
+
+    async def check():
+        headers = {"x-tomato-trace-id": "test"}
+        source = gateway.dispatch(state, {**BODY, "stream": True}, state.db.fetchrow.return_value,
+                                  headers, None)
+        stream = gateway.ChatStream(await anext(source), source, headers)
+        send = AsyncMock(side_effect=[None, BrokenPipeError()])
+        await stream({}, None, send)
+        assert send.await_count == 2
+        settle.assert_awaited_once_with(USAGE)
+
+    asyncio.run(check())

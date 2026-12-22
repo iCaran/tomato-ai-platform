@@ -2,7 +2,7 @@ import hashlib
 import secrets
 from decimal import Decimal
 from typing import Annotated, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -108,6 +108,15 @@ async def get_team(request: Request, team_id: int):
     if not row:
         raise HTTPException(404, "Unknown team")
     return dict(row)
+
+
+@private.get("/{team_id}/usage/{trace_id}")
+async def usage(request: Request, team_id: int, trace_id: UUID):
+    rows = await request.app.state.db.fetch(
+        """SELECT key_id, model, prompt_tokens, completion_tokens, usd_inr::text, cost_inr::text,
+                  reserved FROM request_usage WHERE team_id=$1 AND trace_id=$2 ORDER BY id""",
+        team_id, trace_id)
+    return [dict(row) for row in rows]
 
 
 @private.patch("/{team_id}")
