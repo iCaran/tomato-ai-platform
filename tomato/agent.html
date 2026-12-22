@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato · Refund desk</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f8f7f2;color:#222e27;font:16px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:32px 20px}
+header,form,nav{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+header{border-bottom:1px solid #d9dbd2;padding-bottom:20px;font-size:21px;letter-spacing:-.7px}
+small{margin-left:auto;font:12px monospace;color:#476151;letter-spacing:.4px}
+h1{font-size:clamp(32px,6vw,48px);letter-spacing:-2px;margin:40px 0 0}
+p{margin:6px 0 22px;color:#516059}
+button,input{font:inherit;border-radius:14px;border:1px solid #d9dbd2;padding:11px 15px;background:white;color:inherit}
+button{cursor:pointer;font-weight:600;font-size:14px}
+button:hover{border-color:#d54731}
+button:disabled{opacity:.6;cursor:wait}
+section{margin:28px 0 14px}
+article{background:white;padding:18px;border-radius:18px 18px 18px 4px;margin:12px 0;overflow-wrap:anywhere}
+.user{background:#e2ecdf;width:fit-content;max-width:90%;margin-left:auto;border-radius:18px 18px 4px}
+code{display:block;padding:9px;background:#f6f6f1;margin:7px 0;font-size:13px}
+a{color:#32644c;display:inline-block;margin:8px 14px 0 0;font-size:13px}
+form{position:sticky;bottom:0;padding:12px 0;background:#f8f7f2}
+input{flex:1;min-width:120px}
+form button{background:#be321e;color:white;padding:13px 20px}
+footer{font-size:13px;color:#59685e}
+</style>
+<main>
+<header><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="6" width="30" height="25" rx="12" fill="#de442b"/><path fill="#266041" d="M16 7L10 2l1 5-7 2 9 1 3 5 3-5 9-2-9-1 2-6z"/></svg><b>Tomato</b><small>REFUND DESK / DEMO</small></header>
+<h1>Need a refund?</h1>
+<p>Try a mock order from #1001 to #1020. Full refunds are available within 7 days of delivery. Orders over ₹5,000 need human review.</p>
+<nav aria-label="Try an example">
+<button>Refund #1001</button><button>Track #1002</button><button>Refund #1003 again</button>
+<button>Refund #1004</button><button>Refund #1005</button></nav>
+<section aria-live="polite"></section>
+<form><input aria-label="Message" placeholder="Ask about one order…" required maxlength="500" autocomplete="off"><button>Send ↑</button></form>
+<footer>Mock payments only · Include the order number each turn · 10 turns per minute<br>Trace links open the protected dashboard. Please keep personal details out of chat.</footer>
+</main>
+<script>
+const form=document.querySelector('form'), input=form.querySelector('input'), log=document.querySelector('section')
+function add(parent,tag,text){
+  const node=document.createElement(tag)
+  node.textContent=text
+  parent.append(node)
+  return node
+}
+for(const button of document.querySelectorAll('nav button')) button.onclick=()=>{
+  input.value=button.textContent
+  form.requestSubmit()
+}
+form.onsubmit=async event=>{
+  event.preventDefault()
+  const message=input.value.trim()
+  if(!message || input.disabled)return
+  input.value=''
+  add(log,'article',message).className='user'
+  const answer=add(log,'article','Checking…')
+  const busy=value=>document.querySelectorAll('button,input').forEach(el=>el.disabled=value)
+  busy(true)
+  answer.scrollIntoView({block:'nearest'})
+  try{
+    const response=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})})
+    const data=await response.json()
+    answer.textContent=response.ok?data.reply:data.detail
+    for(const call of data.calls||[])add(answer,'code',call.name+'('+call.arguments.order_id+') → '+JSON.stringify(call.result))
+    for(const [index,trace] of (data.traces||[]).entries()){
+      const link=add(answer,'a','Trace '+(index+1)+' · '+(trace.model||trace.status)+' ↗')
+      link.href=trace.url
+      link.target='_blank'
+      link.rel='noreferrer'
+    }
+  }catch{answer.textContent='Connection interrupted. Check the order status before retrying.'}
+  busy(false)
+  input.focus({preventScroll:true})
+  form.scrollIntoView({block:'nearest'})
+}
+</script>
+</html>

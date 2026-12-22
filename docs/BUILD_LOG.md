@@ -189,3 +189,10 @@
 - **Problems and fixes** — The 20B quota prevented a complete comparison. Changed only the Groq model for run 3. The original 20 examples and both templates stayed unchanged. No holds, skipped cases or missing costs in run 3. Team 21 retained zero keys. Runs 1–3 and the two rollout chats accounted for ₹0.879107340204 on its ledger, including ₹0.486903617508 for run 3. Direct provider quota probes are outside the gateway ledger.
 - **Checks run** — Python 3.12 passed 151 local tests. [GitHub CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/51027111013) passed including integration tests. Verified admin and demo HTML for case 19, template visibility and admin promotion availability.
 - **What to check yourself** — Review the classification of delivery ETA questions under other and quality complaints under quality. Twenty synthetic cases give limited evidence for changing production behavior.
+
+### M8 · Refund desk
+
+- **Built** — Added 20 mock orders, four tools, anonymous chat, gateway traces and a Redis rate limit. Chose seven days and ₹5,000 as inclusive demo limits. A browser-scoped ledger lets each visitor try the same examples. Atomic Redis writes prevent concurrent duplicates. Tool results supply the displayed outcome so model prose cannot claim a payment.
+- **Problem and fix** — Production had no refund team or agent key. Configured a new shared key and agent references to web’s gateway and Redis for the next deployment. Compose now supplies Redis too.
+- **Checks run** — Python 3.12 passed 163 local tests, with 16 integration tests deselected. The new concurrent-write test needs Redis.
+- **What to check yourself** — Repeat #1001 in one browser and then try a fresh private session. Review the demo thresholds and the dashboard links.

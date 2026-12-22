@@ -59,6 +59,9 @@ services:
     environment:
       AGENT_API_KEY: ${AGENT_API_KEY:-}
       GATEWAY_BASE_URL: http://web:8000
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis: {condition: service_healthy}
     ports: ["127.0.0.1:8001:8001"]
 
 volumes:
