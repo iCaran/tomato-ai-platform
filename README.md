@@ -10,7 +10,33 @@ Web creates `refund-agent` once with a ₹100 budget and a SHA-256 hash of `AGEN
 2. Open http://localhost:8000/health for web, http://localhost:8001/health for agent and http://localhost:8002/health for worker.
 3. Run `docker compose down` to stop the stack. The named Postgres volume persists.
 
-With Python 3.12, install `python -m pip install -r requirements.txt pytest` and run `python -m pytest -q`. For integration tests set both database URLs from .env.example in your shell to target Compose and set a local AGENT_API_KEY. Run `python -m pytest -q -m integration`. This applies the schema and seeds the team. Shell values override .env.
+With Python 3.12, install `python -m pip install -r requirements-dev.txt` and run `python -m pytest -q`. For integration tests set both database URLs from .env.example in your shell to target an isolated Compose stack and set a local AGENT_API_KEY. Run `python -m pytest -q -m integration`. This writes test teams, keys and eval charges. Shell values override .env.
+
+## Gateway
+
+1. Configure GEMINI_API_KEY, GROQ_API_KEY and a random ADMIN_TOKEN on web. Keep them outside Git. For public evaluation, set a positive USD_INR conversion rate and ENABLE_EVAL_HOOKS=true. Restart web after changes.
+2. Set BASE_URL to the gateway origin. The local Compose default is http://127.0.0.1:8000. Run `python scripts/smoke.py` with the development dependencies. It creates an eval team when enabled or uses ADMIN_TOKEN to create an ordinary team. It makes ten real provider requests and leaves the team available for inspection. The script prints no keys.
+3. Point the OpenAI SDK at `BASE_URL/v1` with the issued team key. Use a [configured model](tomato/config.py) for explicit routing. Unknown names including auto use a static policy default until M2. Keep the entire assistant tool message for replay, including extra_content. Request stream_options.include_usage for a final usage-only chunk.
+
+### Admin API
+
+Pass `Authorization: Bearer <ADMIN_TOKEN>` to all routes below. Missing server configuration denies access. Store the returned api_key immediately. Only SHA-256 digests persist.
+
+| Method and path | Result |
+| --- | --- |
+| POST /api/admin/teams | Accepts name and optional settings. Returns team, key_id and api_key. |
+| GET /api/admin/teams?after=0 | Up to 100 teams in ID order |
+| GET or PATCH /api/admin/teams/{id} | Read team or update any subset of settings |
+| GET or POST /api/admin/teams/{id}/keys | List IDs and timestamps or issue a new key |
+| DELETE /api/admin/teams/{id}/keys/{key_id} | Revoke a key, including the initial key |
+
+Settings are policy (cheapest, fastest or best_quality), token_budget, budget_inr, rpm, blocked_topics, cache_threshold (0–1) and cache_ttl (seconds). M1 stores these settings. Ordinary team enforcement, cache and topic checks come in M3–M5.
+
+### Public eval
+
+GET /api/eval/providers lists provider names. POST /api/eval/team returns only api_key. Optional fields are rpm (default 10, maximum 60), budget_inr (default 5, maximum 25) and blocked_topics. Turning the flag off hides both routes and disables issued eval keys.
+
+Eval teams start with 20,000 lifetime tokens. Redis counts requests per key for 60 seconds from the first call. Only single-choice text and local functions are allowed. Output is capped at 512 tokens and encoded requests at 16 KiB. Postgres reserves a conservative prompt estimate plus capped output against both team limits and EVAL_DAILY_INR (₹25 by default across all eval teams per UTC day). Reservations can reject requests near the limit. Successful calls settle at configured standard text prices using provider counts. Missing usage or an interrupted call can leave the full reservation charged. This is an application budget estimate, not an invoice. Disable the flag outside evaluation windows.
 
 ## Railway
 
@@ -34,4 +60,4 @@ REDIS_URL=${{Redis.REDIS_URL}}
 
 This project's template started with the stock Postgres entrypoint, bypassing its app-role bootstrap. The private URL above uses the initialized database owner for extension creation. Restrict it to web. Separate schema privileges from runtime access before adding user-facing database operations.
 
-Web also reads `GEMINI_API_KEY`, `GROQ_API_KEY`, `ADMIN_TOKEN`, `DASHBOARD_ADMIN_PASSWORD`, `DASHBOARD_DEMO_PASSWORD`, `ENABLE_EVAL_HOOKS` and `USD_INR` for upcoming features. Leave the flag false until the hooks are ready. No exchange rate is assumed.
+Dashboard passwords are reserved for later use. Web never assumes an exchange rate.

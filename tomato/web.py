@@ -6,9 +6,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import asyncpg
+import httpx
 from fastapi import FastAPI, HTTPException
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
+
+from . import control, gateway
+from .config import EVAL_DAILY_INR
 
 
 async def apply_schema(conn, agent_key):
@@ -19,18 +23,25 @@ async def apply_schema(conn, agent_key):
         await conn.execute(sql)
         if not agent_key.strip():
             logging.warning("AGENT_API_KEY missing, skipping refund-agent setup")
-            return
-        await conn.execute(
-            """INSERT INTO teams (name, api_key_hash, budget_inr)
-               VALUES ('refund-agent', $1, 100)
-               ON CONFLICT (name) DO NOTHING""",
-            hashlib.sha256(agent_key.encode()).digest(),
-        )
+        else:
+            await conn.execute(
+                """INSERT INTO teams (name, api_key_hash, budget_inr)
+                   VALUES ('refund-agent', $1, 100)
+                   ON CONFLICT (name) DO NOTHING""",
+                hashlib.sha256(agent_key.encode()).digest(),
+            )
+        # Move legacy keys once. A revoked refund key must stay revoked on restart.
+        await conn.execute("""
+            INSERT INTO team_keys (team_id, digest)
+            SELECT id, api_key_hash FROM teams WHERE api_key_hash IS NOT NULL;
+            UPDATE teams SET api_key_hash = NULL WHERE api_key_hash IS NOT NULL;
+        """)
 
 
 @asynccontextmanager
 async def lifespan(app):
-    app.state.enable_eval_hooks = os.getenv("ENABLE_EVAL_HOOKS", "").lower() in {"true", "1"}
+    app.state.enable_eval_hooks = os.getenv("ENABLE_EVAL_HOOKS", "").lower() == "true"
+    app.state.eval_daily_inr = os.getenv("EVAL_DAILY_INR", EVAL_DAILY_INR)
     app.state.usd_inr = os.getenv("USD_INR")
     app.state.gemini_api_key = os.getenv("GEMINI_API_KEY")
     app.state.groq_api_key = os.getenv("GROQ_API_KEY")
@@ -42,13 +53,18 @@ async def lifespan(app):
     ) as pool:
         async with pool.acquire() as conn:
             await apply_schema(conn, os.getenv("AGENT_API_KEY", ""))
-        async with Redis.from_url(os.environ["REDIS_URL"]) as redis:
+        async with Redis.from_url(os.environ["REDIS_URL"]) as redis, httpx.AsyncClient(
+            timeout=httpx.Timeout(90, connect=10)
+        ) as client:
+            app.state.http = client
             app.state.db = pool
             app.state.redis = redis
             yield
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(control.router)
+app.include_router(gateway.router)
 
 
 @app.get("/health")

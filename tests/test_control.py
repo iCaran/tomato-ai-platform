@@ -1,0 +1,103 @@
+import json
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from tomato.config import LITE
+from tomato.web import app
+
+pytestmark = pytest.mark.integration
+ADMIN = "/api/admin/teams"
+CHAT = "/v1/chat/completions"
+EVAL = "/api/eval/team"
+BODY = {"model": LITE, "messages": [{"role": "user", "content": "test"}]}
+
+
+def auth(key):
+    return {"Authorization": f"Bearer {key}"}
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "test-admin")
+    monkeypatch.setenv("ENABLE_EVAL_HOOKS", "true")
+    monkeypatch.setenv("USD_INR", "100")
+    monkeypatch.setenv("EVAL_DAILY_INR", "25")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake")
+
+    def provider(request):
+        body = json.loads(request.content)
+        usage = {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}
+        if body.get("stream"):
+            assert body["max_tokens"] == 512
+            chunk = {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": usage}
+            return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": usage})
+
+    with TestClient(app) as test:
+        monkeypatch.setattr(app.state, "http", httpx.AsyncClient(transport=httpx.MockTransport(provider)))
+        yield test
+
+
+def test_team_keys_and_settings(client):
+    admin = auth("test-admin")
+    name = secrets.token_hex(12)
+    team = client.post(ADMIN, headers=admin, json={"name": name}).json()
+    assert client.post(ADMIN, headers=admin, json={"name": name}).status_code == 409
+    url = f"{ADMIN}/{team['id']}"
+    assert client.get(url, headers=auth(team["api_key"])).status_code == 401
+    settings = dict(policy="best_quality", budget_inr=42, token_budget=500, rpm=8,
+                    blocked_topics=["sports"], cache_threshold=0.81, cache_ttl=50)
+    assert client.patch(url, headers=admin, json=settings).status_code == 200
+    assert client.patch(url, headers=admin, json={"rpm": 9}).status_code == 200
+    settings["rpm"] = 9
+    saved = client.get(url, headers=admin).json()
+    assert settings.items() <= saved.items()
+    assert client.get(ADMIN, headers=admin, params={"after": team["id"] - 1}).json()[0] == saved
+    assert "api_key" not in saved
+    for invalid in ({"rpm": 0}, {"is_eval": False}, {"cache_threshold": 2}, {"policy": "wrong"}):
+        assert client.patch(url, headers=admin, json=invalid).status_code == 422
+    key = client.post(url + "/keys", headers=admin).json()
+    keys = client.get(url + "/keys", headers=admin).json()
+    assert len(keys) == 2 and all(set(k) == {"id", "created_at"} for k in keys)
+    assert client.post(CHAT, headers=auth(key["api_key"]), json=BODY).status_code == 200
+    assert client.delete(f"{url}/keys/{key['id']}", headers=admin).status_code == 204
+    assert client.post(CHAT, headers=auth(key["api_key"]), json=BODY).status_code == 401
+    assert client.post(CHAT, headers=auth(team["api_key"]), json=BODY).status_code == 200
+
+
+def test_eval_limits(client):
+    assert client.get("/api/eval/providers").json() == {"providers": ["gemini", "groq"]}
+    assert client.post(EVAL, json={"rpm": 1000}).status_code == 422
+    team = client.post(EVAL, json={"rpm": 1, "blocked_topics": ["test"]}).json()
+    assert set(team) == {"api_key"}
+    headers = auth(team["api_key"])
+    r = client.post(CHAT, headers=headers, json={**BODY, "stream": True, "max_tokens": 8000})
+    assert r.status_code == 200 and "[DONE]" in r.text and "usage" not in r.text
+    assert client.post(CHAT, headers=headers, json=BODY).status_code == 429
+    empty = client.post(EVAL, json={"budget_inr": 0}).json()
+    assert client.post(CHAT, headers=auth(empty["api_key"]), json=BODY).status_code == 429
+    row = client.portal.call(app.state.db.fetchrow, """SELECT spent_inr, used_tokens, blocked_topics
+                       FROM teams WHERE is_eval AND rpm=1 ORDER BY id DESC LIMIT 1""")
+    assert tuple(row) == (Decimal("0.0028"), 20, ["test"])
+
+
+def test_eval_concurrency(client, monkeypatch):
+    # Missing usage keeps the full reservation even if another key races on a different worker.
+    headers = [auth(client.post(EVAL).json()["api_key"]) for _ in range(2)]
+    def no_usage(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(no_usage))
+    spent = client.portal.call(app.state.db.fetchval, """
+        SELECT coalesce(sum(spent_inr),0) FROM eval_spend WHERE day=(now() AT TIME ZONE 'UTC')::date""")
+    monkeypatch.setattr(app.state, "eval_daily_inr", str(spent + Decimal("0.20")))
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda h: client.post(CHAT, json=BODY, headers=h), headers))
+    assert sorted(r.status_code for r in results) == [200, 429]
+    monkeypatch.setattr(app.state, "usd_inr", "")
+    assert client.post(CHAT, json=BODY, headers=headers[0]).status_code == 503
