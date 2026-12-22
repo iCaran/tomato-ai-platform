@@ -76,3 +76,11 @@ REDIS_URL=${{Redis.REDIS_URL}}
 This project's template started with the stock Postgres entrypoint, bypassing its app-role bootstrap. The private URL above uses the initialized database owner for extension creation. Restrict it to web. Separate schema privileges from runtime access before adding user-facing database operations.
 
 Dashboard passwords are reserved for later use. Web never assumes an exchange rate.
+
+## M5 guardrails
+
+Chat input is scrubbed before policy checks and provider attempts, including nested JSON strings and tool history. Use explicit order IDs (`ORD-`, `order_id`) and amount labels or currencies for long business numbers. Unlabelled digit strings can be ambiguous. The current ledger stores usage metadata only.
+
+Teams with blocked topics get a case-insensitive keyword check and then a cheapest-route classifier on misses. An inconclusive classifier stops the request. A match returns HTTP 400 with `error.code=blocked_topic`.
+
+For `response_format.type=json_schema`, the gateway prompts with the schema and validates locally against Draft 2020-12. Use local references. Structured streams wait for a complete answer and emit one validated content chunk plus optional usage. Invalid output gets one repair on the same model, then HTTP 502 if still invalid. All paid calls share one trace and one RPM admission. Client usage describes the final answer, while the admin ledger includes auxiliary calls.

@@ -99,3 +99,10 @@
 - **Problems and fixes** — The GitHub connector returned no runs for the deployed SHA. Verified [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/50985480760) via GitHub CLI. All 75 tests passed with the Compose services.
 - **Checks run** — Railway deployed 1f6e395. Team 7 admitted two out of six and returned four RPM 429s with Retry-After. Lowering budget_inr to 0.000001 and then testing token_budget separately produced named 429s. Team 6 matched trace and cumulative INR and token counts for Gemini Lite (7 ordinary, 7 streamed) and Groq 20B (100 ordinary, 103 streamed). Routing and failover passed. Ran the added disconnect check separately on team 8. Trace fe4bbf28-9c98-442e-b426-9041c73a621c settled at 268 tokens after closing on the first event.
 - **What to check yourself** — Inspect teams 6–8 and the team 8 trace via the admin API. Team 7 deliberately retains a one-token budget.
+
+## M5 gateway guardrails
+
+- **Built** — Added recursive redaction before dispatch, keyword and model topic checks, local JSON Schema validation, one repair and buffered structured SSE. Used the cheapest configured route for classification and retained the winning provider for repair. Both calls use existing budget reservations.
+- **Problems and fixes** — Ten-digit ORD references initially looked like phones. Added business context tests. Preparing a non-streaming provider request changed the client stream flag. Copying the request options preserved SSE. Installed jsonschema in the project virtual environment after sandbox DNS blocked pip.
+- **Checks run** — Python 3.12 passed 95 unit tests, including outbound request bodies, mocked ledger inputs, logs, error responses and streamed repair. Integration and live checks pending. This checkout has no M4 cache, embedding calls or trace body storage.
+- **What to check yourself** — Review business labels, ambiguous bare numbers and classifier decisions on your own team vocabulary.

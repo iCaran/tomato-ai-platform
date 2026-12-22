@@ -460,3 +460,119 @@ def test_abandoned_stream_drains_usage(setup, monkeypatch):
         settle.assert_awaited_once_with(USAGE)
 
     asyncio.run(check())
+
+
+def mock_replies(state, *answers):
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        answer = answers[len(calls)-1]
+        if isinstance(answer, int):
+            return httpx.Response(answer)
+        return httpx.Response(200, json={"usage": USAGE, "choices": [{
+            "index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": answer},
+        }]})
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return calls
+
+
+def test_redact_before_classifier_provider_and_ledger(setup, caplog):
+    client, state = setup
+    state.db.fetchrow.return_value["blocked_topics"] = ["politics"]
+    calls = mock_replies(state, "ALLOW", "ok")
+    messages = [
+        {"role": "user", "content": [{"type": "text", "text":
+            "Order ID: 9876543210, ₹123456789012.50. Reach +91 91234-67890 or +1 (415) 555-0132"}]},
+        {"role": "assistant", "tool_calls": [{"id": "call", "type": "function", "function": {
+            "name": "lookup", "arguments": r'{"mail":"name+tag\u0040example.com","phone":8123456789,"order_id":123456789012}'}}]},
+        {"role": "tool", "tool_call_id": "call", "content":
+            '{"pan":"abcde-1234-f","nested":["2345 6789-0123"],"amount":9876543210}'},
+    ]
+    assert client.post(CHAT, json={**BODY, "messages": messages}).status_code == 200
+    assert [c["model"] for c in calls] == [config.SMALL, config.LITE]
+    assert limits.reserve.await_count == 2
+    limits.check_rpm.assert_awaited_once()
+    for text in [*map(str, calls), str(limits.reserve.await_args_list), caplog.text]:
+        assert all(p not in text for p in ("91234", "415", "example.com", "8123456789", "abcde", "2345 6789"))
+    user, assistant, result = calls[-1]["messages"]
+    assert user["content"][0]["text"] == "Order ID: 9876543210, ₹123456789012.50. Reach [PHONE] or [PHONE]"
+    assert json.loads(assistant["tool_calls"][0]["function"]["arguments"]) == {
+        "mail": "[EMAIL]", "phone": "[PHONE]", "order_id": 123456789012}
+    assert json.loads(result["content"]) == {"pan": "[PAN]", "nested": ["[AADHAAR]"], "amount": 9876543210}
+
+
+@pytest.mark.parametrize("value", [
+    "ORD-9876543210", "order #2345-6789-0123", "orderId: 9123456789",
+    "Rs. 1000000000", "123456789012 INR", "amount=9876543210.55",
+])
+def test_keep_business_numbers(value):
+    assert gateway.guards.redact(value) == value
+
+
+@pytest.mark.parametrize("value", [
+    "09123456789", "98765 43210", "+44 20 7946 0958", "0049-30-12345678",
+    "+61 (0) 412-345-678", "123456789012", "ABCDE1234F", "a.b+tag@sub.example.in",
+])
+def test_scrub(value):
+    assert gateway.guards.redact(value).startswith("[")
+
+
+@pytest.mark.parametrize("prompt,answer,status", [
+    ("Tell me about SpOrTs   betting!", None, 400),
+    ("Who will win the wager on the match?", "BLOCK", 400),
+    ("Hi", "uncertain", 502),
+])
+def test_topics(setup, prompt, answer, status):
+    client, state = setup
+    state.db.fetchrow.return_value["blocked_topics"] = ["sports betting"]
+    calls = mock_replies(state, answer)
+    r = client.post(CHAT, json={**BODY, "messages": [{"role": "user", "content": prompt}], "stream": True})
+    assert len(calls) == int(answer is not None)
+    assert r.status_code == status
+    if status == 400:
+        assert r.json()["error"]["code"] == "blocked_topic"
+
+
+SCHEMA = {"type": "json_schema", "json_schema": {"name": "count", "schema": {
+    "type": "object", "required": ["n"], "properties": {"n": {"type": "integer", "minimum": 2}},
+}}}
+
+
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize("first", ['{"n":3}', 'bad', '{"n":1}', '{"n":"a@example.org"}', 'NaN'])
+def test_schema(setup, stream, first):
+    client, state = setup
+    calls = mock_replies(state, first, '{"n":3}')
+    r = client.post(CHAT, json={**BODY, "stream": stream, "stream_options": {"include_usage": True},
+                                "response_format": SCHEMA})
+    assert r.status_code == 200
+    assert len(calls) == limits.reserve.await_count == (1 if first == '{"n":3}' else 2)
+    assert "a@example.org" not in str(calls)
+    if len(calls) == 2:
+        assert "Validation error" in calls[-1]["messages"][-1]["content"]
+    if stream:
+        chunk, usage, done = r.text.strip().split("\n\n")
+        assert json.loads(chunk[6:])["choices"][0]["delta"]["content"] == '{"n":3}'
+        assert json.loads(usage[6:])["usage"] == USAGE and done == "data: [DONE]"
+    else:
+        assert r.json()["choices"][0]["message"]["content"] == '{"n":3}'
+
+
+@pytest.mark.parametrize("second", ["{}", 503])
+def test_single_repair_no_fallback(setup, second):
+    client, state = setup
+    calls = mock_replies(state, "oops", second)
+    r = client.post(CHAT, json={**BODY, "stream": True, "response_format": SCHEMA})
+    assert r.status_code == 502 and len(calls) == 2 and "oops" not in r.text
+    if second == "{}":
+        assert "after one repair" in r.json()["error"]["message"]
+
+
+def test_bad_schema(setup):
+    client, state = setup
+    calls = mock_replies(state)
+    fmt = {"type": "json_schema", "json_schema": {"schema": {"type": "nonsense"}}}
+    assert client.post(CHAT, json={**BODY, "response_format": fmt}).status_code == 400
+    assert not calls
