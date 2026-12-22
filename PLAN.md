@@ -20,7 +20,7 @@ Work in order. Keep the code small enough to explain in a live walkthrough. For 
 ### 3. M3 · Enforce limits and account for usage
 
 - [x] Enforce per-key RPM in Redis and per-team token and INR limits under concurrent requests. Reconcile charges with provider usage for streamed and ordinary replies.
-- [ ] **Live** — Exceed each limit separately, verify clear 429s and team isolation, and compare recorded counts and charges with provider usage.
+- [x] **Live** — Exceed each limit separately, verify clear 429s and team isolation, and compare recorded counts and charges with provider usage.
 
 ### 4. M4 · Cache safe requests
 

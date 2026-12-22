@@ -3,6 +3,9 @@
 import json
 import os
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,7 +14,7 @@ from dotenv import load_dotenv
 from openai import APIStatusError, OpenAI
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tomato.config import FLASH, LITE, MODELS, SMALL
+from tomato.config import FLASH, LITE, MODELS, SMALL, prices
 
 TOOL = {"type": "function", "function": {
     "name": "lookup", "description": "Get order status",
@@ -123,6 +126,86 @@ def routing_checks(http, admin, team, client):
     print("admin breakers -> both closed")
 
 
+def limit_checks(http, admin, team, client):
+    path = "/api/admin/teams"
+    response = http.post(path, headers=admin, json={"name": f"limits-{uuid4()}", "rpm": 2})
+    response.raise_for_status()
+    limited = response.json()
+    url = f"{path}/{limited['id']}"
+    print(f"limits team {limited['id']} created")
+
+    def send(_):
+        return http.post("/v1/chat/completions", timeout=SDK_TIMEOUT,
+                         headers={"Authorization": "Bearer " + limited["api_key"]},
+                         json={"model": LITE, "messages": PROMPT, "max_tokens": 128})
+
+    def denied(r, field):
+        check(r.status_code == 429 and r.json()["error"]["type"] == "rate_limit_error"
+              and field in r.json()["error"]["message"], f"Expected {field} rejection")
+
+    with ThreadPoolExecutor(6) as pool:
+        results = list(pool.map(send, range(6)))
+    check(sorted(r.status_code for r in results) == [200]*2 + [429]*4, "Unexpected burst")
+    for r in results:
+        if r.status_code == 429:
+            denied(r, "rpm")
+            check(1 <= int(r.headers["retry-after"]) <= 60, "Invalid Retry-After")
+    print("rpm burst -> 2 admitted, 4 rejected with Retry-After")
+    for field, settings in [("budget_inr", {"rpm": 60, "budget_inr": "0.000001"}),
+                            ("token_budget", {"budget_inr": 100, "token_budget": 1})]:
+        http.patch(url, headers=admin, json=settings).raise_for_status()
+        denied(send(None), field)
+        print(field, "-> 429")
+
+    url = f"{path}/{team['id']}"
+    tokens, spent = 0, Decimal(0)
+    for model in (LITE, SMALL):
+        for stream in (False, True):
+            options = {"stream_options": {"include_usage": True}} if stream else {}
+            raw = client.chat.completions.with_raw_response.create(
+                model=model, messages=PROMPT, max_tokens=512, stream=stream, **options)
+            usage = (list(raw.parse())[-1] if stream else raw.parse()).usage
+            trace = raw.headers["x-tomato-trace-id"]
+            result = http.get(f"{url}/usage/{trace}", headers=admin)
+            result.raise_for_status()
+            row, = result.json()
+            check(not row["reserved"] and row["model"] == model
+                  and row["prompt_tokens"] == usage.prompt_tokens
+                  and row["completion_tokens"] == usage.total_tokens - usage.prompt_tokens,
+                  "Stored usage mismatch")
+            pi, po = prices(model)
+            cost = (usage.prompt_tokens*pi + row["completion_tokens"]*po) * Decimal(row["usd_inr"]) / 1_000_000
+            check(Decimal(row["cost_inr"]) == cost, "Stored cost mismatch")
+            tokens += usage.total_tokens
+            spent += cost
+            saved = http.get(url, headers=admin).json()
+            check(saved["used_tokens"] == tokens and Decimal(str(saved["spent_inr"])) == spent,
+                  "Team counters mismatch")
+            print(model, f"stream={stream} tokens={usage.total_tokens} INR={cost} trace={trace}")
+
+
+def abandon_check(http, admin, team):
+    body = {"model": LITE, "stream": True, "max_tokens": 256,
+            "messages": [{"role": "user", "content": "Count from 1 to 100, one number per line."}]}
+    with http.stream("POST", "/v1/chat/completions", json=body, timeout=SDK_TIMEOUT,
+                     headers={"Authorization": "Bearer " + team["api_key"]}) as response:
+        response.raise_for_status()
+        trace = response.headers["x-tomato-trace-id"]
+        check(next(response.iter_lines()).startswith("data:"), "Missing stream start")
+    url = f"/api/admin/teams/{team['id']}/usage/{trace}"
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        result = http.get(url, headers=admin)
+        result.raise_for_status()
+        row, = result.json()
+        if not row["reserved"]:
+            check(row["completion_tokens"] > 0 and Decimal(row["cost_inr"]) > 0, "Uncharged stream")
+            print("abandoned stream settled", row["prompt_tokens"] + row["completion_tokens"], trace)
+            return
+        time.sleep(1)
+    raise RuntimeError("Stream still reserved after 120 seconds")
+
+
 def main():
     load_dotenv()
     origin = os.environ["BASE_URL"].rstrip("/").removesuffix("/v1")
@@ -155,6 +238,8 @@ def main():
         print(f"admin smoke team {team.json()['id']} created")
         with OpenAI(api_key=team.json()["api_key"], base_url=origin + "/v1",
                     timeout=SDK_TIMEOUT, max_retries=0) as client:
+            limit_checks(http, admin, team.json(), client)
+            abandon_check(http, admin, team.json())
             if providers.status_code == 404:
                 run(client)
             routing_checks(http, admin, team.json(), client)
