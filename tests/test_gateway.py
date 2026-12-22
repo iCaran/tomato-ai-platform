@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from openai import OpenAI
 
 from scripts.smoke import LOOKUP, TOOL
-from tomato import config, control, limits, web
+from tomato import config, control, gateway, limits, web
 
 CHAT = "/v1/chat/completions"
 BODY = {"model": config.LITE, "messages": LOOKUP}
@@ -71,6 +71,30 @@ def test_nonstream_auto_and_headers(setup):
         config.SMALL, "groq", "false", "miss"]
 
 
+def test_unconfigured_provider_does_not_debit_eval(setup, monkeypatch):
+    client, state = setup
+    state.enable_eval_hooks = True
+    state.db.fetchrow.return_value["is_eval"] = True
+    state.gemini_api_key = None
+    reserve = AsyncMock()
+    monkeypatch.setattr(limits, "reserve", reserve)
+    assert client.post(CHAT, json=BODY).status_code == 503
+    reserve.assert_not_awaited()
+
+
+def test_nested_metadata_and_parallel_signatures():
+    properties = {"extra_content": {"type": "string"}}
+    part = {"type": "text", "text": "test", "extra_content": {"google": {}}}
+    calls = [{"id": name, "function": {"name": name}} for name in ("one", "two")]
+    body = {"messages": [{"role": "assistant", "content": [part], "tool_calls": calls}],
+            "tools": [{"function": {"parameters": {"properties": properties}}}]}
+    gateway.prepare(body, "gemini")
+    assert "extra_content" in calls[0] and "extra_content" not in calls[1]
+    gateway.prepare(body, "groq")
+    assert "extra_content" not in part and "extra_content" not in calls[0]
+    assert "extra_content" in properties
+
+
 @pytest.mark.parametrize("status,expected", [(400, 400), (401, 502), (429, 429), (503, 502), (0, 504)])
 def test_errors(setup, status, expected):
     client, state = setup
@@ -108,7 +132,8 @@ def test_sdk_stream_and_replay(setup, model, include):
             delta["channel"] = "analysis"
             call["index"] = 0
         base = {"model": model, "object": "chat.completion.chunk", "created": 1, "id": "a"}
-        tail = {"tool_calls": [{"index": 0, "function": {"arguments": "3}"}}]}
+        tail = {"tool_calls": [{"index": 0, "id": "abc", "type": "function",
+                                "function": {"arguments": "3}"}}]}
         chunks = [{**base, "choices": [{"delta": d, "index": 0, "finish_reason": end}]}
                   for d, end in [(delta, None), (tail, None), ({"role": "assistant"}, "stop")]]
         if gemini:
@@ -133,6 +158,7 @@ def test_sdk_stream_and_replay(setup, model, include):
     msg = result.choices[0].message
     assert msg.role == "assistant" and result.choices[0].finish_reason == "tool_calls"
     assert msg.tool_calls[0].function.arguments == '{"id":3}'
+    assert msg.tool_calls[0].id == "abc" and msg.tool_calls[0].type == "function"
     for target in (config.LITE, config.SMALL):
         r = client.post(CHAT, json={"model": target, "messages": [msg.model_dump(exclude_none=True)]})
         assert r.status_code == 200

@@ -47,8 +47,15 @@ def prepare(body, provider):
             obj.pop(name, None)
 
     clean(body)
+    for tool in body.get("tools") or []:
+        clean(tool)
+        if isinstance(tool.get("function"), dict):
+            clean(tool["function"])
     for message in body["messages"]:
         clean(message)
+        if isinstance(message.get("content"), list):
+            for part in message["content"]:
+                clean(part)
         # Groq emits channel in deltas but rejects it on assistant history.
         message.pop("channel", None)
         message.pop("parsed", None)
@@ -90,7 +97,10 @@ def normalize(chunk, seen, roles):
                 else:
                     slot = offset
             call["index"] = int(slot)
-            if call_id:
+            if call_id and call_id in slots:
+                call.pop("id")
+                call.pop("type", None)
+            elif call_id:
                 slots[call_id] = int(slot)
             fn = call.get("function") or {}
             if isinstance(fn.get("arguments"), dict):
@@ -135,10 +145,11 @@ async def events(response, include_usage, settle):
     yield "data: [DONE]\n\n"
 
 
-async def forward(state, body, provider, include_usage, settle, headers):
+async def forward(state, body, provider, include_usage, team, headers):
     key = getattr(state, f"{provider}_api_key")
     if not key:
         raise HTTPException(503, "Provider is not configured")
+    settle = await limits.reserve(state, team, body) if team["is_eval"] else None
     request = state.http.build_request(
         "POST", ENDPOINTS[provider], json=body, headers={"Authorization": f"Bearer {key}"}
     )
@@ -148,13 +159,11 @@ async def forward(state, body, provider, include_usage, settle, headers):
         if not response.is_success:
             status = response.status_code
             # Provider diagnostics can contain credentials, prompt text or tool arguments.
+            if settle and 400 <= status < 500:
+                await settle({"prompt_tokens": 0, "completion_tokens": 0})
             if status in (400, 413, 422):
-                if settle:
-                    await settle({"prompt_tokens": 0, "completion_tokens": 0})
                 raise HTTPException(status, "Provider rejected the request")
             if status == 429:
-                if settle:
-                    await settle({"prompt_tokens": 0, "completion_tokens": 0})
                 raise HTTPException(429, "Provider rate limit exceeded")
             raise HTTPException(502, "Provider unavailable")
         if body.get("stream"):
@@ -197,8 +206,7 @@ async def completions(request: Request):
         provider = MODELS[body["model"]][0]
         headers.update({"x-tomato-model": body["model"], "x-tomato-provider": provider})
         include_usage = prepare(body, provider)
-        settle = await limits.reserve(state, team, body) if team["is_eval"] else None
-        return await forward(state, body, provider, include_usage, settle, headers)
+        return await forward(state, body, provider, include_usage, team, headers)
     except HTTPException as exc:
         status, message = exc.status_code, exc.detail
     except httpx.TimeoutException:
