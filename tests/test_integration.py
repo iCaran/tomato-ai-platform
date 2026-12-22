@@ -23,6 +23,7 @@ def test_schema():
             # Exercise the upgrade in a temporary table without touching real budgets.
             async with pool.acquire() as conn:
                 await conn.execute("CREATE TEMP TABLE teams (id serial PRIMARY KEY)")
+                await conn.execute("CREATE TEMP TABLE team_keys (LIKE public.team_keys INCLUDING ALL)")
                 await apply_schema(conn, " ")
                 assert await conn.fetchval("SELECT count(*) FROM teams") == 0
                 test_key = secrets.token_hex(32)
@@ -30,9 +31,13 @@ def test_schema():
                 assert await conn.fetchval("SELECT budget_inr FROM teams") == 100
                 await conn.execute("UPDATE teams SET budget_inr = 37")
                 await apply_schema(conn, secrets.token_hex(32))
-                rows = await conn.fetch("SELECT name, api_key_hash, budget_inr FROM teams")
+                rows = await conn.fetch("""SELECT name, digest, budget_inr FROM teams
+                                           JOIN team_keys ON team_id=teams.id""")
                 assert len(rows) == 1
                 assert tuple(rows[0]) == ("refund-agent", hashlib.sha256(test_key.encode()).digest(), 37)
+                await conn.execute("DELETE FROM team_keys")
+                await apply_schema(conn, test_key)
+                assert not await conn.fetchval("SELECT count(*) FROM team_keys")
 
     load_dotenv()
     asyncio.run(check())

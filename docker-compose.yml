@@ -29,6 +29,12 @@ services:
     environment:
       DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
       REDIS_URL: redis://redis:6379/0
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-false}
+      EVAL_DAILY_INR: ${EVAL_DAILY_INR:-25}
+      USD_INR: ${USD_INR:-}
       AGENT_API_KEY: ${AGENT_API_KEY:-}
     depends_on:
       postgres: {condition: service_healthy}

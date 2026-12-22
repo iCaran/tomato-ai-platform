@@ -44,7 +44,7 @@ def test_environment_contract():
     assert set(dotenv_values(".env.example")) == {
         "DATABASE_URL", "REDIS_URL", "GEMINI_API_KEY", "GROQ_API_KEY", "ADMIN_TOKEN",
         "DASHBOARD_ADMIN_PASSWORD", "DASHBOARD_DEMO_PASSWORD", "AGENT_API_KEY",
-        "ENABLE_EVAL_HOOKS", "USD_INR", "GATEWAY_BASE_URL",
+        "ENABLE_EVAL_HOOKS", "USD_INR", "GATEWAY_BASE_URL", "EVAL_DAILY_INR", "BASE_URL",
     }
     assert Path("tomato/schema.sql").read_text().startswith("CREATE EXTENSION IF NOT EXISTS vector;")
 

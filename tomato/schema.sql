@@ -9,4 +9,25 @@ CREATE TABLE IF NOT EXISTS teams (
 ALTER TABLE teams
     ADD COLUMN IF NOT EXISTS name text UNIQUE,
     ADD COLUMN IF NOT EXISTS api_key_hash bytea UNIQUE,
-    ADD COLUMN IF NOT EXISTS budget_inr numeric CHECK (budget_inr >= 0);
+    ADD COLUMN IF NOT EXISTS budget_inr numeric CHECK (budget_inr >= 0),
+    ADD COLUMN IF NOT EXISTS policy text NOT NULL DEFAULT 'cheapest',
+    ADD COLUMN IF NOT EXISTS token_budget bigint NOT NULL DEFAULT 1000000,
+    ADD COLUMN IF NOT EXISTS rpm integer NOT NULL DEFAULT 60,
+    ADD COLUMN IF NOT EXISTS blocked_topics text[] NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS cache_threshold double precision NOT NULL DEFAULT 0.95,
+    ADD COLUMN IF NOT EXISTS cache_ttl integer NOT NULL DEFAULT 3600,
+    ADD COLUMN IF NOT EXISTS is_eval boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS spent_inr numeric NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS used_tokens bigint NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS team_keys (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    team_id bigint NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+    digest bytea NOT NULL UNIQUE,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS eval_spend (
+    day date PRIMARY KEY,
+    spent_inr numeric NOT NULL
+);
