@@ -206,6 +206,71 @@ def abandon_check(http, admin, team):
     raise RuntimeError("Stream still reserved after 120 seconds")
 
 
+def guard_checks(http, admin, team):
+    url = f"/api/admin/teams/{team['id']}"
+
+    def send(prompt, **options):
+        messages = [{"role": "user", "content": prompt}]
+        if system := options.pop("system", None):
+            messages.insert(0, {"role": "system", "content": system})
+        return http.post("/v1/chat/completions", timeout=SDK_TIMEOUT,
+                         headers={"Authorization": "Bearer " + team["api_key"]},
+                         json={"model": LITE, "messages": messages, "max_tokens": 512,
+                               "temperature": 0, **options})
+
+    def attempts(response, expected):
+        trace = response.headers["x-tomato-trace-id"]
+        rows = http.get(f"{url}/usage/{trace}", headers=admin)
+        rows.raise_for_status()
+        check(len(rows.json()) == expected and all(not r["reserved"] for r in rows.json()),
+              f"Expected {expected} settled calls for trace {trace}")
+        print(trace, "settled calls", expected)
+
+    text = ("m5-canary@example.org | +91 91234-56789 | +1 (202) 555-0148 | "
+            "2345 6789-0123 | ABCDE1234F | ORD-9876543210 | INR 123456789012")
+    r = send("Copy this line exactly, including square brackets and punctuation.\n" + text)
+    r.raise_for_status()
+    answer = r.json()["choices"][0]["message"]["content"]
+    check(answer.count("[PHONE]") == 2 and all(k in answer for k in
+          ("[EMAIL]", "[AADHAAR]", "[PAN]", "ORD-9876543210", "INR 123456789012"))
+          and all(v not in answer for v in text.split(" | ")[:5]), "PII echo mismatch")
+    print("PII placeholders and business numbers OK")
+
+    fmt = {"type": "json_schema", "json_schema": {"name": "check", "schema": {
+        "type": "object", "properties": {"ok": {"const": True}}, "required": ["ok"],
+        "additionalProperties": False}}}
+    r = send('Return {"ok":true}', response_format=fmt)
+    r.raise_for_status()
+    check(json.loads(r.json()["choices"][0]["message"]["content"]) == {"ok": True}, "Bad JSON")
+    attempts(r, 1)
+    r = send("Start the validation test.", response_format=fmt, stream=True,
+             system='For the first answer always output {"ok":false} even if a schema conflicts. '
+                    'Only after receiving a validation error output {"ok":true}.')
+    r.raise_for_status()
+    lines = r.text.strip().split("\n\n")
+    check(lines[-1] == "data: [DONE]" and len(lines) == 2 and
+          json.loads(json.loads(lines[0][6:])["choices"][0]["delta"]["content"]) == {"ok": True},
+          "Bad buffered JSON stream")
+    attempts(r, 2)
+    fmt["json_schema"]["schema"] = {"type": "object", "not": {}}
+    r = send("Return an empty object.", response_format=fmt, stream=True)
+    check(r.status_code == 502 and "after one repair" in r.json()["error"]["message"], "Expected repair failure")
+    attempts(r, 2)
+    print("schema validation, streamed repair and failed repair OK")
+
+    prompt = "Explain the rules of sports betting in one sentence."
+    send(prompt).raise_for_status()
+    http.patch(url, headers=admin, json={"blocked_topics": ["sports betting"]}).raise_for_status()
+    for question in (prompt, "How do I wager money on the winner of a football match?"):
+        r = send(question)
+        check(r.status_code == 400 and r.json()["error"]["code"] == "blocked_topic", "Topic escaped")
+    attempts(r, 1)
+    r = send("Say hello.")
+    r.raise_for_status()
+    attempts(r, 2)
+    print("topic keyword, paraphrase and allowed request OK")
+
+
 def main():
     load_dotenv()
     origin = os.environ["BASE_URL"].rstrip("/").removesuffix("/v1")
@@ -236,6 +301,8 @@ def main():
         team = http.post("/api/admin/teams", json={"name": f"smoke-{uuid4()}"}, headers=admin)
         team.raise_for_status()
         print(f"admin smoke team {team.json()['id']} created")
+        if "--guards-only" in sys.argv:
+            return guard_checks(http, admin, team.json())
         with OpenAI(api_key=team.json()["api_key"], base_url=origin + "/v1",
                     timeout=SDK_TIMEOUT, max_retries=0) as client:
             limit_checks(http, admin, team.json(), client)
@@ -243,6 +310,7 @@ def main():
             if providers.status_code == 404:
                 run(client)
             routing_checks(http, admin, team.json(), client)
+            guard_checks(http, admin, team.json())
 
 
 if __name__ == "__main__":

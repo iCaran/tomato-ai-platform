@@ -106,3 +106,10 @@
 - **Problems and fixes** — Ten-digit ORD references initially looked like phones. Added business context tests. Preparing a non-streaming provider request changed the client stream flag. Copying the request options preserved SSE. Installed jsonschema in the project virtual environment after sandbox DNS blocked pip.
 - **Checks run** — Python 3.12 passed 95 unit tests, including outbound request bodies, mocked ledger inputs, logs, error responses and streamed repair. Integration and live checks pending. This checkout has no M4 cache, embedding calls or trace body storage.
 - **What to check yourself** — Review business labels, ambiguous bare numbers and classifier decisions on your own team vocabulary.
+
+## M5 mixed-input regression
+
+- **Built** — Added live guard checks and a mixed-line regression test.
+- **Problems and fixes** — Team 9 failed the live echo check. Email and PAN replacement changed offsets used for later numbers. Match against the same transformed string when reading adjacent labels.
+- **Checks run** — 96 unit tests passed. Live rerun pending deployment.
+- **What to check yourself** — Review the combined synthetic example in scripts/smoke.py.

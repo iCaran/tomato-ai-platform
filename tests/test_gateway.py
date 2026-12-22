@@ -576,3 +576,10 @@ def test_bad_schema(setup):
     fmt = {"type": "json_schema", "json_schema": {"schema": {"type": "nonsense"}}}
     assert client.post(CHAT, json={**BODY, "response_format": fmt}).status_code == 400
     assert not calls
+
+
+def test_mixed_redaction_offsets():
+    line = ("m5-canary@example.org | +91 91234-56789 | +1 (202) 555-0148 | "
+            "2345 6789-0123 | ABCDE1234F | ORD-9876543210 | INR 123456789012")
+    assert gateway.guards.redact(line) == (
+        "[EMAIL] | [PHONE] | [PHONE] | [AADHAAR] | [PAN] | ORD-9876543210 | INR 123456789012")

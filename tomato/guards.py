@@ -37,7 +37,8 @@ def redact_text(text, field=""):
             return "[PHONE]"
         return value
 
-    return NUMBER.sub(replace, PAN.sub("[PAN]", EMAIL.sub("[EMAIL]", text)))
+    text = PAN.sub("[PAN]", EMAIL.sub("[EMAIL]", text))
+    return NUMBER.sub(replace, text)
 
 
 def redact(value, field=""):
