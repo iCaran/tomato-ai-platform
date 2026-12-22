@@ -214,3 +214,9 @@
 - **Built** — Added a BASE_URL-only grader for the chat contract, public hook options, policy checks, concurrency, the published prompt comparison and individual demo traces. It never loads private credentials. Kept the 50-stream cached measurement separate from the uncached burst because the public trace lacks upstream duration.
 - **Problems and fixes** — Disabled hooks returned 404 on the live host. With approval, opened a temporary Railway grading window without changing the spending cap. The first enabled run exposed a 429 during forced failover and a missed replay after successful JSON repair. A test fixture initially failed to allow the public trace-detail path. Corrected its allowlist and tested rejection of partial and incorrectly charged streams.
 - **What to check yourself** — Inspect the generated manual list and use the printed trace IDs to compare the private ledger and redacted previews.
+
+### Repaired JSON cache replay
+
+- **Problem and fix** — The first live repair returned valid JSON but the identical request missed. Repair overwrote the cache lookup tuple with the provider credential, even for bypassed requests. Kept the credential separate from the cache decision. The driver rejects the wrong parameter count and the cache suppresses storage errors.
+- **Checks** — Both new regression cases failed before the fix. Test the saved key and validated content as well as no-store behavior.
+- **What to check yourself** — Compare the original repair and zero-usage replay in the dashboard. Inspect private usage for the two calls on the original trace.

@@ -269,8 +269,8 @@ async def dispatch(state, body, team, headers, chaos, route="", bypass=False, tr
                 {"role": "user", "content": "Repair the JSON. Validation error: " + issue},
             ])
             prepare(body, provider)
-            key = getattr(state, f"{provider}_api_key")
-            repair = attempt(state, body, provider, key, False, False, team, headers)
+            credential = getattr(state, f"{provider}_api_key")
+            repair = attempt(state, body, provider, credential, False, False, team, headers)
             async with aclosing(repair):
                 result = await anext(repair)
             if guards.problem(validator, result):

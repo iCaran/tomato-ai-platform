@@ -565,6 +565,25 @@ def test_schema(setup, stream, first):
         assert r.json()["choices"][0]["message"]["content"] == '{"n":3}'
 
 
+@pytest.mark.parametrize("bypass", [False, True])
+def test_repair_keeps_original_cache_decision(setup, monkeypatch, bypass):
+    client, state = setup
+    mock_replies(state, "bad", '{"n":3}')
+    cache_key = (1, b"scope", b"prompt", 60, b"facts", None)
+    monkeypatch.setattr(gateway.cache, "lookup", AsyncMock(return_value=(cache_key, None)))
+    save = AsyncMock()
+    monkeypatch.setattr(gateway.cache, "save", save)
+    r = client.post(CHAT, json={**BODY, "response_format": SCHEMA},
+                    headers={"Cache-Control": "no-store"} if bypass else {})
+    assert r.status_code == 200
+    if bypass:
+        save.assert_not_awaited()
+    else:
+        save.assert_awaited_once()
+        assert save.await_args.args[1] is cache_key
+        assert save.await_args.args[-1] == '{"n":3}'
+
+
 @pytest.mark.parametrize("second", ["{}", 503])
 def test_single_repair_no_fallback(setup, second):
     client, state = setup
