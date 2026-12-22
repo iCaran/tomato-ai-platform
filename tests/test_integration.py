@@ -91,3 +91,25 @@ def test_worker_restart(monkeypatch):
                 await db.execute("DELETE FROM traces WHERE id IN ($1,$2)", trace, other)
 
     asyncio.run(check())
+
+
+def test_prompt_versions(monkeypatch):
+    from uuid import uuid4
+
+    load_dotenv()
+    token = secrets.token_hex(32)
+    monkeypatch.setenv("ADMIN_TOKEN", token)
+    name = str(uuid4())
+    with TestClient(app, headers={"Authorization": f"Bearer {token}"}) as client:
+        for version, template in enumerate(["Hello {name}", "Hi {name}"], 1):
+            response = client.post("/api/admin/prompts", json=dict(name=name, template=template))
+            assert response.json() == dict(name=name, version=version, live=1)
+        promote = f"/api/admin/prompts/{name}/promote/"
+        assert client.post(promote+"3").status_code == 404
+        assert client.post(promote+"2").json()["live"] == 2
+        assert next(p for p in client.get("/api/admin/prompts").json() if p["name"] == name)["live"] == 2
+        cases = [dict(variables={"name": "Tomato"}, expected="Hi Tomato")]
+        data = dict(name=name, cases=cases)
+        assert client.post("/api/admin/datasets", json=data).status_code == 201
+        assert client.post("/api/admin/datasets", json=data).status_code == 409
+        assert client.get(f"/api/admin/datasets/{name}").json() == cases

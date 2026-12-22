@@ -169,3 +169,9 @@
 - **Problems and fixes** — Normal routing can substitute a model and semantic caching can reuse a previous version. Pin evaluation models and bypass cache for both evaluations and registered prompts. Added the gateway URL to worker settings. Postgres keeps unfinished work if a Redis notification is lost.
 - **Checks run** — Python 3.12 local tests covered rendering, model pinning, the matrix, dashboard permissions and failures. Live measurements follow separately.
 - **What to check yourself** — Review the labels in scripts/refund_eval.py and compare both templates with your support taxonomy.
+
+### M6 throttling
+
+- **Problem and fix** — In run 1, Groq returned 429 for 9 v1 cases and 11 v2 cases. Keep the failed run visible. Space Groq requests eight seconds apart after each response, and wait 10 then 20 seconds on pinned provider throttles within the same trace. No template, model, label or message changes.
+- **Checks run** — Added worker resume, concurrency, backoff and registry tests. [Initial CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/51025356336) passed.
+- **What to check yourself** — Compare rate-limit failures across runs before drawing conclusions from accuracy.

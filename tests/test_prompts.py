@@ -61,3 +61,46 @@ def test_eval_errors():
         answer, error, ms, trace = asyncio.run(evals.evaluate(client, "test", LITE, "text"))
         assert answer is None and error and ms >= 0
         assert client.post.call_args.kwargs["headers"]["Cache-Control"] == "no-store"
+
+
+def test_worker_resumes_and_bounds_concurrency(monkeypatch):
+    from unittest.mock import MagicMock
+    import json
+
+    async def check():
+        pool = MagicMock()
+        conn = MagicMock()
+        pool.acquire.return_value.__aenter__.return_value = conn
+        conn.fetchval = AsyncMock(return_value=True)
+        conn.fetchrow = AsyncMock(return_value=dict(id=1, team_id=2, key_id=None,
+            models=[LITE, SMALL], versions=[1,2], templates=["a{x}", "b{x}"],
+            cases=json.dumps([dict(variables={"x": x}) for x in ["1","2"]])))
+        conn.fetch = AsyncMock(return_value=[(LITE,1,1)])
+        conn.execute = AsyncMock()
+        monkeypatch.setattr(evals, "issue", AsyncMock(return_value=dict(id=5, api_key="test")))
+        sleep = asyncio.sleep
+        monkeypatch.setattr(evals.asyncio, "sleep", AsyncMock())
+        active = set()
+        seen = []
+        peak = 0
+
+        async def call(client, key, model, text):
+            nonlocal peak
+            assert model not in active
+            active.add(model)
+            peak = max(peak, len(active))
+            seen.append((model, text))
+            await sleep(0)
+            active.remove(model)
+            return "yes", None, 2, None
+
+        monkeypatch.setattr(evals, "evaluate", call)
+        assert await evals.process(pool, None)
+        assert peak == 2
+        assert [t for m,t in seen if m==LITE] == ["b1","b2","a2"]
+        assert [t for m,t in seen if m==SMALL] == ["a1","b1","b2","a2"]
+        writes = conn.execute.await_args_list
+        assert sum("INSERT INTO results" in w.args[0] for w in writes) == 7
+        assert "finished=true" in writes[-2].args[0] and "DELETE" in writes[-1].args[0]
+
+    asyncio.run(check())

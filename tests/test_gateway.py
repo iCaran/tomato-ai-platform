@@ -690,3 +690,14 @@ def test_pin_disables_fallback(setup):
     state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     assert client.post(CHAT, json=BODY, headers={"x-tomato-pin-model": "true"}).status_code == 502
     assert calls == [config.ENDPOINTS["gemini"]] * 3
+
+
+def test_pinned_rate_limit_waits(setup, monkeypatch):
+    client, state = setup
+    waits = AsyncMock()
+    monkeypatch.setattr(gateway.asyncio, "sleep", waits)
+    replies = iter([httpx.Response(429), httpx.Response(429),
+                    httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})])
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: next(replies)))
+    assert client.post(CHAT, json=BODY, headers={"x-tomato-pin-model": "true"}).status_code == 200
+    assert [call.args[0] for call in waits.await_args_list if call.args[0]] == [10, 20]

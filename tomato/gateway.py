@@ -323,7 +323,11 @@ async def route_chat(state, body, team, headers, chaos):
             attempts = 1 if probing else 3
             for retry in range(attempts):
                 if retry:
-                    await backoff(retry - 1)
+                    if team.get("pin_model") and failure.status_code == 429:
+                        # Keep throttled attempts inside the original trace and ledger.
+                        await asyncio.sleep(10 * retry)
+                    else:
+                        await backoff(retry - 1)
                 try:
                     source = attempt(state, payload, provider, key, inject, include_usage, team, headers)
                     async with aclosing(source):
@@ -431,7 +435,7 @@ async def completions(request: Request):
                      prompt=tracing.preview(body["messages"][-1].get("content"))
                      if body["messages"][-1]["role"] == "user" else "")
         # Similar wording across versions must never replay a previous release.
-        bypass = ("x-tomato-prompt-version" in headers or body != original
+        bypass = (team.get("pin_model") or "x-tomato-prompt-version" in headers or body != original
                   or "no-" in request.headers.get("cache-control", "").lower())
         source = dispatch(state, body, team, headers, request.headers.get("x-tomato-chaos"), route, bypass, trace)
         # Do not commit HTTP headers until a provider yields a usable response.

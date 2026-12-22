@@ -6,6 +6,7 @@ from time import perf_counter
 import httpx
 
 from .control import issue
+from .config import MODELS
 from .prompts import STREAM, render
 
 
@@ -63,7 +64,8 @@ async def process(db, client):
                     async with write:
                         await conn.execute("INSERT INTO results VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
                                            rid, version, model, num, *result)
-                    await asyncio.sleep(2.1)
+                    # One in flight still exceeded Groq's burst allowance on short replies.
+                    await asyncio.sleep(8 if MODELS[model][0] == "groq" else 2.1)
 
         try:
             async with asyncio.TaskGroup() as group:
