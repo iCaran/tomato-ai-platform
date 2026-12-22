@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from redis.exceptions import RedisError
 
 from . import cache, guards, limits, routing, tracing, prompts
-from .config import ENDPOINTS, IMPORTED_SIGNATURE, MODELS, PRIVATE_FIELDS
+from .config import ENDPOINTS, IMPORTED_SIGNATURE, LARGE, MODELS, PRIVATE_FIELDS, SMALL
 from .control import admin, bearer, digest
 
 router = APIRouter()
@@ -331,6 +331,13 @@ async def route_chat(state, body, team, headers, chaos):
                         await asyncio.sleep(10 * retry)
                     else:
                         await backoff(retry - 1)
+                        # Groq's two model quotas can run out independently. Keep
+                        # the same attempt ceiling and reserve at the new price.
+                        if retry == 2 and failure.status_code == 429 and provider == "groq":
+                            payload["model"] = LARGE if model == SMALL else SMALL
+                            headers.update({"x-tomato-throttled-model": model,
+                                            "x-tomato-model": payload["model"],
+                                            "x-tomato-fallback": "true"})
                 try:
                     source = attempt(state, payload, provider, key, inject, include_usage, team, headers)
                     async with aclosing(source):

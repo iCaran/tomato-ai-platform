@@ -42,6 +42,18 @@ def test_bad_stream_cannot_pass(events):
         grade.completion(stream(*events), stream=True, tool=True)
 
 
+def test_quota_fallback_requires_evidence_and_same_provider():
+    r = stream(START, END, USAGE)
+    r.headers["x-tomato-model"] = grade.LARGE
+    r.headers["x-tomato-provider"] = "groq"
+    with pytest.raises(grade.Failure):
+        grade.check_primary(r, grade.SMALL)
+    r.headers["x-tomato-throttled-model"] = grade.SMALL
+    assert "throttled" in grade.check_primary(r, grade.SMALL)
+    with pytest.raises(grade.Failure):
+        grade.check_primary(r, grade.LITE)
+
+
 def test_wrong_reason_and_charged_cache_hit_fail():
     r = httpx.Response(429, json={"error": {"type": "rate_limit_error", "message": "Key rpm exceeded"}})
     grade.denied(r, 429, "rpm")

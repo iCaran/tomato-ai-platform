@@ -220,3 +220,9 @@
 - **Problem and fix** — The first live repair returned valid JSON but the identical request missed. Repair overwrote the cache lookup tuple with the provider credential, even for bypassed requests. Kept the credential separate from the cache decision. The driver rejects the wrong parameter count and the cache suppresses storage errors.
 - **Checks** — Both new regression cases failed before the fix. Test the saved key and validated content as well as no-store behavior.
 - **What to check yourself** — Compare the original repair and zero-usage replay in the dashboard. Inspect private usage for the two calls on the original trace.
+
+### Groq model throttling
+
+- **Problem** — Forced Gemini failure ended on Groq 20B with HTTP 429 (3b8c6db9-35ce-4030-b622-387547b838fe). A direct Groq request then went to Gemini. Two of ten uncached requests also reached a 429, including 423a5d9d-9321-46e5-b1b9-01b8a10284bb on Groq 20B. The public view cannot identify the quota window.
+- **Fix** — After a second-attempt Groq throttle, use the remaining attempt on the sibling model, reserve at its price and report both the throttled and served models. Pinned runs stay pinned. The grader checks the original model and same-provider recovery, requiring explicit throttle evidence for a 20B to 120B switch. Tested both directions with and without chaos.
+- **What to check yourself** — Compare both Groq quotas and the final reservation in the ledger. Review the cost of 120B substitutions.

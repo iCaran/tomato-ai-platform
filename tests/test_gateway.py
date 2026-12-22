@@ -237,6 +237,31 @@ def test_ranking_and_recency(setup, monkeypatch):
     assert routed("auto") == config.SMALL
 
 
+@pytest.mark.parametrize("model", [config.SMALL, config.LARGE])
+@pytest.mark.parametrize("chaos", [False, True])
+def test_throttled_groq_model_uses_remaining_attempt(setup, model, chaos):
+    client, state = setup
+    other = config.LARGE if model == config.SMALL else config.SMALL
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content)["model"])
+        return ok() if calls[-1] == other else httpx.Response(429)
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    headers = {"X-Tomato-Chaos": "fail-provider=gemini"} if chaos else {}
+    if chaos:
+        state.db.fetchrow.return_value["policy"] = "cheapest" if model == config.SMALL else "best_quality"
+    result = client.post(CHAT, json={**BODY, "model": config.LITE if chaos else model}, headers=headers)
+    assert result.status_code == 200 and calls == [model, model, other]
+    assert result.headers["x-tomato-throttled-model"] == model
+    assert result.headers["x-tomato-model"] == other
+    assert result.headers["x-tomato-provider"] == "groq"
+    assert result.headers["x-tomato-fallback"] == "true"
+    assert [c.args[2]["model"] for c in limits.reserve.await_args_list] == calls
+    assert not state.breakers["groq"].failures
+
+
 @pytest.mark.parametrize("fault", [429, 500, 503, 599, httpx.ConnectError, httpx.ReadTimeout,
                                    httpx.ConnectTimeout, httpx.RemoteProtocolError])
 def test_retry_then_fallback(setup, fault):

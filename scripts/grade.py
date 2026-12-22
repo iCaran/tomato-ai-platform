@@ -12,7 +12,7 @@ from uuid import UUID
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tomato.config import LITE, MODELS, SMALL
+from tomato.config import LARGE, LITE, MODELS, SMALL
 
 CHAT = "/v1/chat/completions"
 # The read-only public demo login published in the README. Never load local credentials.
@@ -123,6 +123,17 @@ def denied(r, code, reason):
     err = r.json()["error"]
     kind = {401: "authentication_error", 429: "rate_limit_error"}.get(code, "invalid_request_error")
     require(err["type"] == kind and reason in err["message"].lower(), "wrong denial reason")
+
+
+def check_primary(r, primary):
+    h = r.headers
+    if h["x-tomato-fallback"] == "false":
+        require(h["x-tomato-model"] == primary, "wrong primary model")
+        return "direct"
+    require(primary == SMALL and h.get("x-tomato-throttled-model") == SMALL
+            and h["x-tomato-model"] == LARGE and h["x-tomato-provider"] == "groq",
+            "unexpected provider or unexplained model fallback")
+    return "20B throttled, 120B served"
 
 
 async def trace_details(http, r):
@@ -258,8 +269,8 @@ async def grade(http):
                 r = await chat(model=model)
                 msg = completion(r)
                 out.append(evidence(r))
-                require("OK" in msg["content"].upper() and r.headers["x-tomato-model"] == SMALL
-                        and r.headers["x-tomato-fallback"] == "false", "expected direct cheapest reply")
+                require("OK" in msg["content"].upper(), "expected OK")
+                out.append(check_primary(r, SMALL))
 
         for provider in providers:
             primary = PRIMARY[provider]
@@ -284,8 +295,7 @@ async def grade(http):
                 r = await chat(question, model=primary, tools=[TOOL], tool_choice="required")
                 completion(r, tool=True)
                 out.append(evidence(r))
-                require(r.headers["x-tomato-model"] == primary and r.headers["x-tomato-fallback"] == "false",
-                        "original provider did not recover")
+                out.append(check_primary(r, primary))
 
         with check("M3 tiny budget_inr") as out:
             r = await chat(owner="tiny")
