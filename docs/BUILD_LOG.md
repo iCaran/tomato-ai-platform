@@ -32,3 +32,10 @@
 - **Problems and fixes** — Automatic approval review initially blocked domain generation. Explicit authorization allowed both domains to be created. Railway prompted for the agent target port, so the domain was set to port 8080 after that port appeared in its startup log.
 - **Checks run** — Railway showed all three application services online and logged `Worker ready (stub, no jobs consumed)`. Both public `/health` URLs returned HTTP 200 with their expected service names. The web endpoint checked Postgres and Redis. Python 3.12 passed eight local tests and skipped the two database integration tests.
 - **What to check yourself** — Open Architecture to see the three applications and both databases. Open `/health` from the public domains on `web` and `agent` and look for `status: ok` with the matching service name.
+
+## Public health recheck
+
+- **Built** — Recorded an independent HTTPS check of the deployed skeleton on 22 December 2026 UTC. No application changes.
+- **Problems and fixes** — The sandbox blocked both connections. Retried the same GET requests with network access.
+- **Checks run** — [Web](https://web-production-06108bec.up.railway.app/health) at 05:02:59 and [agent](https://agent-production-90d2697b.up.railway.app/health) at 05:03:00 both returned HTTP 200 and exactly the expected status and service fields. Web ran its Postgres query and Redis ping. Agent checks only its own process.
+- **What to check yourself** — Use Railway logs for the private worker. Neither endpoint checks it.
