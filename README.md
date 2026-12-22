@@ -15,7 +15,7 @@ With Python 3.12, install `python -m pip install -r requirements-dev.txt` and ru
 ## Gateway
 
 1. Configure GEMINI_API_KEY, GROQ_API_KEY and a random ADMIN_TOKEN on web. Keep them outside Git. For public evaluation, set a positive USD_INR conversion rate and ENABLE_EVAL_HOOKS=true. Restart web after changes.
-2. Set BASE_URL to the gateway origin. The local Compose default is http://127.0.0.1:8000. Run `python scripts/smoke.py` with the development dependencies and ADMIN_TOKEN. The full run sends 17 real chat requests including tool turns, checks policies and forces failover in both directions. It creates an ordinary team and, when enabled, an eval team for M1. With only public access the script skips the admin checks. It prints no keys.
+2. Set BASE_URL to the gateway origin. The local Compose default is http://127.0.0.1:8000. Run `python scripts/smoke.py` with the development dependencies and ADMIN_TOKEN. The full run creates test teams, makes real provider calls, checks tools and policies, forces failover in both directions and exercises caching. With only public access the script skips the admin checks. It prints no keys.
 3. Point the OpenAI SDK at `BASE_URL/v1` with the issued team key. Use a [configured model](tomato/config.py) for explicit routing. Keep the entire assistant tool message for replay, including extra_content. Request stream_options.include_usage for a final usage-only chunk.
 
 ### Routing and recovery
@@ -45,7 +45,37 @@ Pass `Authorization: Bearer <ADMIN_TOKEN>` to all routes below. Missing server c
 | GET or POST /api/admin/teams/{id}/keys | List IDs and timestamps or issue a new key |
 | DELETE /api/admin/teams/{id}/keys/{key_id} | Revoke a key, including the initial key |
 
-Settings are policy (cheapest, fastest or best_quality), route_policies, token_budget, budget_inr, rpm, blocked_topics, cache_threshold (0–1) and cache_ttl (seconds). Budget and topic checks are active. Cache settings are reserved for M4.
+Settings are policy (cheapest, fastest or best_quality), route_policies, token_budget, budget_inr, rpm, blocked_topics, cache_threshold (0–1) and cache_ttl (seconds).
+
+### M4 cache
+
+New teams start with `cache_threshold=0.98` and `cache_ttl=3600` seconds. Existing teams keep their saved values. Set threshold to 1 for exact only, TTL to 0 to disable caching, or send `Cache-Control: no-store` for one request. A shorter TTL takes effect on the next lookup. Entries also have a fixed expiration set when written. Writes prune expired rows in batches.
+
+1. Authenticate and apply RPM and topic policy first. Bypass tools, multi-turn history, redacted input, active topic classifiers, chaos probes, unknown options and common changing-state queries. Use no-store for any other dynamic inputs. The cache accepts a single user text up to 4096 UTF-8 bytes with optional system or developer instructions.
+2. Partition by team, route, requested model, effective policy, system/developer messages and every supported option including response format, except streaming transport. Hash the exact user text separately. An exact hit needs no provider request.
+3. On an exact miss, send just the user text with Google's sentence-similarity prefix to Gemini Embedding 2, even for Groq routes. Compare 768-dimensional vectors with pgvector cosine similarity strictly above the team's threshold. Require matching ordered text after removing limited conversational filler and normalizing the plural of refund. This preserves numbers, signs, IDs, dates, negatives and most other words. The extra check intentionally misses some paraphrases. If Gemini is unavailable, exact caching still works.
+4. Store only successful, complete, non-fallback assistant text after any schema validation. Postgres holds the answer, vector, hashes and metadata. Cache hits set `x-tomato-cache: hit`, have a new trace, zero completion usage and no chat ledger charge. SSE clients get one content chunk, optional zero usage and `[DONE]`. Embedding calls can incur separate platform costs. The OpenAI-compatible endpoint returned no token counts in our measurement. For public eval, each embedding attempt holds one token per UTF-8 input byte at the configured price against the daily ceiling. This conservative allowance remains even on failures.
+
+GET `/api/admin/teams/{id}` returns cumulative `cache_hits`, `cache_lookups` and `cache_hit_rate` (hits divided by eligible lookups, zero before the first lookup). Bypasses do not enter the denominator. Run `python scripts/smoke.py --cache-only` with BASE_URL and ADMIN_TOKEN to verify two new teams live.
+
+#### Ten measured cosine similarities
+
+Run `python -m scripts.cache_scores` with GEMINI_API_KEY. These are raw cosines from two independent Gemini calls per row, before any gate. [Model, price and sources](tomato/config.py) · [Measurement script](scripts/cache_scores.py)
+
+| First text | Second text | Cosine | Expected at 0.98 |
+| --- | --- | ---: | --- |
+| How long do refunds take? | How long does a refund take? | 0.980980 | Hit |
+| What is your return policy? | What's your return policy? | 0.989984 | Hit |
+| How do I reset my password? | How can I reset my password? | 0.982720 | Hit |
+| Can I return a damaged item? | Can I send back a damaged product? | 0.975972 | Miss, paraphrase |
+| Explain the refund policy for order 123. | Explain the refund policy for order 124. | 0.938995 | Miss, number |
+| Cancel my order. | Don't cancel my order. | 0.885416 | Miss, negation |
+| Is coupon SAVE-A valid? | Is coupon SAVE-B valid? | 0.949338 | Miss, ID |
+| Can I return it by May 12? | Can I return it by June 12? | 0.973081 | Miss, date |
+| How do I change my shipping address? | How do I change my billing address? | 0.906697 | Miss, different intent |
+| What is your return policy? | What is your return policy? | 1.000000 | Miss, different teams |
+
+The prior 0.95 cutoff alone would accept the changed month. With 0.98, three of four paraphrases clear the cutoff and the changed month falls below it. The team and fact gates still apply at any setting. This small synthetic sample is a starting point. Evaluate more pairs from the team's own domain before relaxing the default.
 
 ### Public eval
 

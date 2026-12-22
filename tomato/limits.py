@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
 
-from .config import EVAL_MAX_TOKENS, prices
+from .config import EMBED_PREFIX, EMBED_USD_PER_MILLION, EVAL_MAX_TOKENS, prices
 
 # Exclude paid hosted tools, premium service tiers, media URLs and provider overrides.
 ALLOWED = set("""model messages stream stream_options tools tool_choice parallel_tool_calls
@@ -51,8 +51,7 @@ async def check_rpm(state, team, trace):
         raise HTTPException(429, "Key rpm exceeded", headers={"Retry-After": str(retry)})
 
 
-async def reserve(state, team, body, trace):
-    public = team["is_eval"]
+def rates(state, public):
     try:
         rate = Decimal(state.usd_inr or "0")
         ceiling = Decimal(state.eval_daily_inr) if public else rate
@@ -60,6 +59,32 @@ async def reserve(state, team, body, trace):
             raise ValueError
     except (InvalidOperation, ValueError):
         raise HTTPException(503, "Pricing unavailable") from None
+    return rate, ceiling
+
+
+async def hold_daily(conn, cost, ceiling):
+    return await conn.fetchval(
+        """INSERT INTO eval_spend AS s (day, spent_inr)
+           SELECT (now() AT TIME ZONE 'UTC')::date, $1::numeric WHERE $1 <= $2
+           ON CONFLICT (day) DO UPDATE SET spent_inr = s.spent_inr + $1
+           WHERE s.spent_inr + $1 <= $2 RETURNING day""", cost, ceiling)
+
+
+async def allow_embedding(state, team, text):
+    if not team.get("has_budget", True):
+        return False
+    if not team["is_eval"]:
+        return True
+    # No token counts arrive for embeddings. Keep a conservative byte-based hold
+    # against the public ceiling without inventing usage for the chat ledger.
+    rate, ceiling = rates(state, True)
+    cost = len((EMBED_PREFIX + text).encode()) * EMBED_USD_PER_MILLION * rate / 1_000_000
+    return bool(await hold_daily(state.db, cost, ceiling))
+
+
+async def reserve(state, team, body, trace):
+    public = team["is_eval"]
+    rate, ceiling = rates(state, public)
 
     price_in, price_out = prices(body["model"])
     unit_in, unit_out = price_in * rate / 1_000_000, price_out * rate / 1_000_000
@@ -92,11 +117,7 @@ async def reserve(state, team, body, trace):
         if cost > (funds or 0):
             raise HTTPException(429, "Team budget_inr exceeded")
         if public:
-            day = await conn.fetchval(
-                """INSERT INTO eval_spend AS s (day, spent_inr)
-                   SELECT (now() AT TIME ZONE 'UTC')::date, $1::numeric WHERE $1 <= $2
-                   ON CONFLICT (day) DO UPDATE SET spent_inr = s.spent_inr + $1
-                   WHERE s.spent_inr + $1 <= $2 RETURNING day""", cost, ceiling)
+            day = await hold_daily(conn, cost, ceiling)
             if not day:
                 raise HTTPException(429, "Daily eval spend ceiling reached")
         await conn.execute(

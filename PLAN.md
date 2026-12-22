@@ -24,14 +24,14 @@ Work in order. Keep the code small enough to explain in a live walkthrough. For 
 
 ### 4. M4 · Cache safe requests
 
-- [ ] Use embeddings and pgvector. Filter by team and compatible request settings before similarity search. Add configurable threshold, TTL and hit rate. Bypass tools and requests with changing state.
-- [ ] **Live** — Verify a paraphrase hits. Check misses for a changed fact, expired entry and another team. Confirm the hit rate matches the requests.
+- [x] Use embeddings and pgvector. Filter by team and compatible request settings before similarity search. Add configurable threshold, TTL and hit rate. Bypass tools and requests with changing state.
+- [x] **Live** — Verify a paraphrase hits. Check misses for a changed fact, expired entry and another team. Confirm the hit rate matches the requests.
 
 ### 5. M5 · Apply guardrails
 
 - [x] Redact phone, email, Aadhaar and PAN before logging or sending text to any provider, including embeddings. Enforce blocked topics before cache lookup. Validate JSON against the requested schema and retry repair once.
 - [x] **Live** — Check synthetic PII by echo and logs. Exercise topic changes, valid output, successful repair and failure after one repair.
-- [ ] **After M4** — Verify a blocked topic cannot get a cached answer.
+- [x] **After M4** — Verify a blocked topic cannot get a cached answer.
 
 ### 6. M6 · Compare and promote prompts
 

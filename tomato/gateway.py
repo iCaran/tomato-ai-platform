@@ -408,7 +408,8 @@ async def completions(request: Request):
         route = request.headers.get("x-tomato-route", "").strip() or request.url.path
         team = key and await state.db.fetchrow(
             """SELECT t.id, COALESCE(t.route_policies ->> $2::text, t.policy) AS policy,
-                      t.rpm, t.is_eval, t.blocked_topics, k.id AS key_id, t.cache_ttl, t.cache_threshold
+                      t.rpm, t.is_eval, t.blocked_topics, k.id AS key_id, t.cache_ttl, t.cache_threshold,
+                      t.token_budget > t.used_tokens AND t.budget_inr > t.spent_inr AS has_budget
                FROM team_keys k JOIN teams t ON t.id=k.team_id WHERE k.digest=$1""", digest(key), route
         )
         if not team or (team["is_eval"] and not state.enable_eval_hooks):

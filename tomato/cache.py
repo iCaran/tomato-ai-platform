@@ -86,7 +86,8 @@ async def lookup(state, team, body, route):
     with suppress(*DB_ERRORS):
         row = await state.db.fetchrow(
             f"SELECT model, answer FROM chat_cache WHERE {ACTIVE} AND prompt=$3", *key)
-        if not row and team["cache_threshold"] < 1 and state.gemini_api_key:
+        if (not row and team["cache_threshold"] < 1 and state.gemini_api_key
+                and await limits.allow_embedding(state, team, text)):
             # An unavailable embedding service still permits exact reuse.
             with suppress(httpx.HTTPError, ValueError, TypeError, IndexError, KeyError, OverflowError):
                 vector = json.dumps(await embed(state.http, state.gemini_api_key, text))

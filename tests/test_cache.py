@@ -1,5 +1,7 @@
 import asyncio
 import json
+from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -130,3 +132,18 @@ def test_exact_replay_after_rpm_without_provider(client):
     assert r.text.endswith("data: [DONE]\n\n") and '"completion_tokens":0' in r.text
     limits.check_rpm.assert_awaited_once()
     limits.reserve.assert_not_awaited()
+
+
+def test_public_embeddings_respect_daily_ceiling():
+    db = AsyncMock()
+    db.fetchrow.return_value = None
+    db.fetchval.return_value = None
+    state = SimpleNamespace(usd_inr="90", eval_daily_inr="1", db=db, http=AsyncMock(), gemini_api_key="test")
+    team = {**TEAM, "is_eval": True}
+    asyncio.run(cache.lookup(state, team, request("hello"), CHAT))
+    expected = len(config.EMBED_PREFIX + "hello") * config.EMBED_USD_PER_MILLION * 90 / 1_000_000
+    assert db.fetchval.call_args.args[1:] == (expected, Decimal("1"))
+    state.http.post.assert_not_awaited()
+    db.fetchval.return_value = "held"
+    assert asyncio.run(limits.allow_embedding(state, team, "hello"))
+    assert not asyncio.run(limits.allow_embedding(state, {**team, "has_budget": False}, "hello"))

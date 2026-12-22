@@ -139,5 +139,12 @@
 
 - **Built** — Added exact lookup, scoped pgvector cosine search, expiry, per-team counters and SSE replay. Store only final assistant text, hashes, model, vector and timestamps. Bypass active topic policies so a hit never needs a classifier completion.
 - **Problems and fixes** — Gemini's OpenAI embedding response omitted usage. Keep embeddings separate from the completion ledger. A May/June swap scored 0.973081. Require ordered matching facts at every threshold and use a strict 0.98 default for new teams. Leave previously saved settings intact.
-- **Checks run** — Measured ten synthetic pairs using Gemini Embedding 2. Python 3.12 passed 138 local tests before the final guard adjustments. Docker is unavailable locally. Added a CI test with pgvector and identical synthetic vectors for near-misses, plus a deployed check in scripts/smoke.py --cache-only.
+- **Checks run** — Measured ten synthetic pairs using Gemini Embedding 2. Python 3.12 passed 138 local tests. Docker is unavailable locally. Added a CI test with pgvector and identical synthetic vectors for near-misses, plus a deployed check in scripts/smoke.py --cache-only.
 - **What to check yourself** — Review the measured pairs and try your own team's common IDs and wording. Use TTL zero for changing data.
+
+## M4 live checks and public spending ceiling
+
+- **Built** — Published the ten measurements in the README and ran the live cache checks on Railway 9fade3f. [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/51021562824) passed with pgvector and Redis.
+- **Checks run** — Team 16 saw two hits in eight eligible lookups (25%). Its streamed miss seeded an exact hit and a streamed paraphrase hit. Both had zero usage and no provider ledger rows. Team 17 missed on identical text. Changed order IDs and negation missed even at threshold zero. The expired entry missed and a new topic block denied the warm prompt.
+- **Problems and fixes** — Public calls could spend on embeddings before the daily ceiling was checked. Reserve a conservative byte-based allowance for the public pool and skip new embeddings for exhausted teams. No estimates enter team chat usage. Python 3.12 passed 139 local tests including a denial at the ceiling.
+- **What to check yourself** — Inspect team 16's counters and the empty usage for streamed trace 9b95bd36-1688-49dc-ad07-aa6c7066baa4. Review whether the embedding allowance fits your public eval budget.
