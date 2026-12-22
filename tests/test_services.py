@@ -32,7 +32,9 @@ def test_agent(monkeypatch):
         assert client.get("/health").json() == {"status": "ok", "service": "agent"}
 
 
-def test_worker(capsys):
+def test_worker(capsys, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/test")
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:1")
     with TestClient(worker.app) as client:
         assert client.get("/health").json() == {"status": "ok", "service": "worker"}
     assert "Worker ready" in capsys.readouterr().out
@@ -64,3 +66,26 @@ def test_web_health(monkeypatch, error):
         assert response.json() == {"status": "ok", "service": "web"}
         db.fetchval.assert_awaited_once()
         redis.ping.assert_awaited_once()
+
+def test_dashboard_roles(monkeypatch):
+    from uuid import uuid4
+
+    state = web.app.state
+    db = AsyncMock()
+    trace_id = uuid4()
+    db.fetchrow.return_value = dict(at="now", team_id=1, status=200, latency_ms=12, tokens=3,
+        cost_inr=0, reserved=False, detail=dict(provider="groq", model="small", cache="hit",
+        route="private", prompt="<script>[EMAIL]", streaming=False, fallback=False, outcome="ok"))
+    for key, value in dict(db=db, admin_token="api", dashboard_admin_password="one", dashboard_demo_password="two").items():
+        monkeypatch.setattr(state, key, value, raising=False)
+    client = TestClient(web.app)
+    url = f"/dashboard/{trace_id}"
+    assert client.get("/dashboard").status_code == 401
+    assert client.get(url, auth=("admin","two")).status_code == 401
+    demo = client.get(url, auth=("demo","two"))
+    assert "groq" in demo.text and "private" not in demo.text and "EMAIL" not in demo.text
+    assert client.post("/api/admin/teams", auth=("demo","two"), json={"name":"bad"}).status_code == 401
+    admin = client.get(url, auth=("admin","one"))
+    assert "private" in admin.text and "&lt;script&gt;[EMAIL]" in admin.text
+    state.dashboard_admin_password = "two"
+    assert client.get(url, auth=("admin","two")).status_code == 401

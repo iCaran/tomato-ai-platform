@@ -29,7 +29,7 @@ def setup(monkeypatch):
     db = AsyncMock()
     team = dict(id=1, key_id=2, is_eval=False, rpm=10, policy="cheapest")
     db.fetchrow.return_value = team
-    for key, value in dict(db=db, admin_token="admin", gemini_api_key="gem", groq_api_key="gro",
+    for key, value in dict(db=db, traces=asyncio.Queue(), admin_token="admin", gemini_api_key="gem", groq_api_key="gro",
                            enable_eval_hooks=False, http=None).items():
         monkeypatch.setattr(state, key, value, raising=False)
     with_client = TestClient(web.app, headers={"Authorization": "Bearer test"})
@@ -431,6 +431,10 @@ def test_sse_commit_boundary(setup, started, failure):
     assert result.status_code == 200 and result.text.count("[DONE]") == 1
     assert result.headers["x-tomato-fallback"] == str(not started).lower()
     assert "private" not in result.text
+    trace = state.traces.get_nowait()
+    assert state.traces.empty()
+    assert trace["outcome"] == ("interrupted" if started else "ok")
+    assert trace["fallback"] is not started
     if started:
         assert calls == [config.LITE] and len(closed) == 1
         assert result.text.startswith(first) and '"error"' in result.text and "fresh" not in result.text
@@ -594,3 +598,63 @@ def test_mixed_redaction_offsets():
 ])
 def test_adjacent_numbers(line, expected):
     assert gateway.guards.redact(line) == expected
+
+def test_trace_outcomes(setup, monkeypatch):
+    client, state = setup
+    queue = state.traces
+    body = {"model": "auto", "messages": [{"role": "user", "content": "sample@example.org"}]}
+
+    def check(status, outcome, **kwargs):
+        response = client.post(CHAT, json=body, **kwargs)
+        item = queue.get_nowait()
+        assert queue.empty()
+        assert item["id"] == response.headers["x-tomato-trace-id"]
+        assert response.status_code == item["status"] == status
+        assert item["outcome"] == outcome and "sample@" not in str(item)
+        return item
+
+    check(401, "error", headers={"Authorization": ""})
+    state.db.fetchrow.return_value["blocked_topics"] = ["EMAIL"]
+    assert check(400, "blocked")["prompt"] == "[EMAIL]"
+    state.db.fetchrow.return_value["blocked_topics"] = []
+    limits.check_rpm.side_effect = HTTPException(429, "limited")
+    check(429, "limited")
+    limits.check_rpm.side_effect = None
+    mock_replies(state, "hello")
+    assert check(200, "ok", headers={"x-tomato-chaos":"fail-provider=gemini"})["provider"] == "groq"
+    body.update(stream=True, messages=[{"role": "user", "content": "hello"}])
+    monkeypatch.setattr(gateway.cache, "lookup", AsyncMock(return_value=(None, dict(model=config.SMALL, answer="hi"))))
+    item = check(200, "ok")
+    assert item["cache"] == "hit" and item["streaming"]
+
+
+def test_publish_failure_and_stall(setup, caplog):
+    from tomato import tracing
+
+    _, state = setup
+
+    async def check():
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        async def stalled(*args):
+            entered.set()
+            await release.wait()
+            raise RuntimeError("private")
+
+        redis = AsyncMock()
+        redis.xadd.side_effect = stalled
+        mock_replies(state, "ok", "ok")
+        async with tracing.publisher(state, redis), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=web.app), base_url="http://test",
+                headers={"Authorization": "Bearer test"}) as client:
+            async with asyncio.timeout(1):
+                assert (await client.post(CHAT, json=BODY)).status_code == 200
+                await entered.wait()
+                assert (await client.post(CHAT, json=BODY)).status_code == 200
+                release.set()
+                await state.traces.join()
+            assert redis.xadd.await_count == 2
+
+    asyncio.run(check())
+    assert "Trace publish failed" in caplog.text and "private" not in caplog.text

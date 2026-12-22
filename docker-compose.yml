@@ -29,6 +29,8 @@ services:
     environment:
       DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
       REDIS_URL: redis://redis:6379/0
+      DASHBOARD_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-}
+      DASHBOARD_DEMO_PASSWORD: ${DASHBOARD_DEMO_PASSWORD:-}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
@@ -43,6 +45,12 @@ services:
   worker:
     <<: *app
     command: python -m tomato worker
+    environment:
+      DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
     ports: ["127.0.0.1:8002:8002"]
   agent:
     <<: *app

@@ -148,3 +148,10 @@
 - **Checks run** — Team 16 saw two hits in eight eligible lookups (25%). Its streamed miss seeded an exact hit and a streamed paraphrase hit. Both had zero usage and no provider ledger rows. Team 17 missed on identical text. Changed order IDs and negation missed even at threshold zero. The expired entry missed and a new topic block denied the warm prompt.
 - **Problems and fixes** — Public calls could spend on embeddings before the daily ceiling was checked. Reserve a conservative byte-based allowance for the public pool and skip new embeddings for exhausted teams. No estimates enter team chat usage. Python 3.12 passed 139 local tests including a denial at the ceiling.
 - **What to check yourself** — Inspect team 16's counters and the empty usage for streamed trace 9b95bd36-1688-49dc-ad07-aa6c7066baa4. Review whether the embedding allowance fits your public eval budget.
+
+## M7 tracing and dashboard
+
+- **Built** — Queue one event after each chat response, including the last stream frame. Use a single Redis consumer group and a unique Postgres trace ID. Aggregate the existing ledger to include auxiliary calls and holds. The 24-hour dashboard uses eligible cache lookups and counts every non-success outcome. Demo omits custom routes and message text to keep public access read-only and limit exposure.
+- **Problems and fixes** — The stub worker had no connection variables. Added Compose and Railway references. Updated tests for the worker environment and removed a duplicate queue patch that broke fixture cleanup. A failed Redis publish loses that event by design.
+- **Checks run** — Python 3.12 passed 142 tests including stalled and failed publishes and interrupted streams. Docker is unavailable locally. Restart and real pipeline tests are in the integration suite for CI.
+- **What to check yourself** — Open the same trace in separate demo and admin browser sessions. Compare the team ledger with the detail view, including any holds.

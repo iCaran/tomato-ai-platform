@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from . import control, gateway, routing
+from . import control, gateway, routing, tracing, dashboard
 from .config import EVAL_DAILY_INR
 
 
@@ -65,10 +65,13 @@ async def lifespan(app):
             app.state.http = client
             app.state.db = pool
             app.state.redis = redis
-            yield
+            async with tracing.publisher(app.state, redis):
+                yield
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(tracing.TraceRequests)
+app.include_router(dashboard.router)
 app.include_router(control.router)
 app.include_router(gateway.router)
 

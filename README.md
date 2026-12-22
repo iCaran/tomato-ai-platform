@@ -87,7 +87,7 @@ Eval teams start with 20,000 lifetime tokens. Only single-choice text and local 
 
 1. Open the existing production project. Reuse the online pgvector and Redis services. For a new project, add a pgvector template with the stock pgvector/pgvector entrypoint and a Railway Redis service. Keep the names `pgvector` and `Redis`.
 2. Add three services from this GitHub repo on main with the default root and Dockerfile. Railway can build each service independently. Set the service names, start commands and healthcheck paths below.
-3. In web > Variables > Raw Editor add the two references below. Set AGENT_API_KEY to a unique random secret of at least 32 bytes encoded as hex. Leave PORT automatic. Worker needs no custom variables.
+3. In web > Variables > Raw Editor add the two references below. Set AGENT_API_KEY to a unique random secret of at least 32 bytes encoded as hex. Leave PORT automatic. Set worker DATABASE_URL and REDIS_URL to ${{web.DATABASE_URL}} and ${{web.REDIS_URL}}.
 4. Under Settings > Networking > Public Networking, generate domains for web and agent if missing. Keep worker private.
 5. In agent > Variables set `AGENT_API_KEY=${{web.AGENT_API_KEY}}` and `GATEWAY_BASE_URL=https://${{web.RAILWAY_PUBLIC_DOMAIN}}`. Only agent reads GATEWAY_BASE_URL. See [Railway variable references](https://docs.railway.com/variables/reference).
 6. Apply staged changes. Check the worker logs for `Worker ready` and verify /health on web and agent.
@@ -103,9 +103,19 @@ DATABASE_URL=postgresql://${{pgvector.POSTGRES_USER}}:${{pgvector.POSTGRES_PASSW
 REDIS_URL=${{Redis.REDIS_URL}}
 ```
 
-This project's template started with the stock Postgres entrypoint, bypassing its app-role bootstrap. The private URL above uses the initialized database owner for extension creation. Restrict it to web. Separate schema privileges from runtime access before adding user-facing database operations.
+This project's template started with the stock Postgres entrypoint, bypassing its app-role bootstrap. The private URL above uses the initialized database owner for extension creation. Restrict it to web and worker. Separate schema privileges from runtime access before adding user-facing database operations.
 
-Dashboard passwords are reserved for later use. Web never assumes an exchange rate.
+Web never assumes an exchange rate.
+
+## Traces and dashboard
+
+1. Set distinct ASCII passwords on web for DASHBOARD_ADMIN_PASSWORD and DASHBOARD_DEMO_PASSWORD. Use HTTPS. Unset passwords disable access for that role.
+2. Open /dashboard with HTTP Basic username demo (public password tomato-demo on the hosted instance). Select a trace ID for details. The public view uses numeric team IDs and excludes custom routes and chat text.
+3. Open a separate private window for username admin. This adds the redacted route and a redacted preview of the final user message. Both logins are read-only. Admin API writes still require ADMIN_TOKEN.
+
+The last 24 hours include all recorded chat outcomes. Errors include HTTP failures, blocks, limits and interrupted streams. Cache rate counts eligible lookups only. Totals include outstanding ledger holds across all attempts. The table shows the latest 50 traces. Open /dashboard/{trace_id} for older requests.
+
+The gateway queues one event after the response finishes. A full queue, failed publish or abrupt web exit can lose events. The worker claims pending entries after 30 seconds and deletes acknowledged entries from the single-group stream. Postgres deduplicates by trace ID. No automatic Postgres retention limit is configured.
 
 ## M5 guardrails
 

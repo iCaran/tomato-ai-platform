@@ -289,3 +289,21 @@ def test_pgvector_cache(client):
     assert denied.status_code == 400 and denied.json()["error"]["code"] == "blocked_topic"
     client.patch(url, headers=admin, json={"blocked_topics": [], "cache_ttl": 0}).raise_for_status()
     ask(q)
+
+def test_dashboard_pipeline(client):
+    import time
+
+    client.app.state.dashboard_demo_password = "published"
+    team = client.post(ADMIN, headers=auth("test-admin"), json={"name": secrets.token_hex(12)}).json()
+    response = client.post(CHAT, headers=auth(team["api_key"]), json=BODY)
+    assert response.status_code == 200
+    trace = response.headers["x-tomato-trace-id"]
+    for _ in range(100):
+        page = client.get("/dashboard", auth=("demo", "published"))
+        if trace in page.text:
+            break
+        time.sleep(.1)
+    assert page.status_code == 200 and page.text.count(trace) == 1
+    assert "p50 latency" in page.text and "p95 latency" in page.text
+    detail = client.get(f"/dashboard/{trace}", auth=("demo", "published"))
+    assert "<dt>Tokens</dt><dd>20</dd>" in detail.text

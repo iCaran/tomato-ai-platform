@@ -51,3 +51,43 @@ def test_startup_and_health(monkeypatch):
         assert app.state.enable_eval_hooks
         assert app.state.usd_inr == "90"
         assert client.get("/health").status_code == 200
+
+def test_worker_restart(monkeypatch):
+    import json
+    from contextlib import suppress
+    from uuid import uuid4
+
+    from redis.asyncio import Redis
+    from tomato import worker
+
+    async def check():
+        trace = uuid4()
+        stream = f"test:{trace}"
+        monkeypatch.setattr(worker, "STREAM", stream)
+        event = json.dumps(dict(id=str(trace), at="2026-01-01T00:00:00Z", status=401, latency_ms=10))
+        async with Redis.from_url(os.environ["REDIS_URL"], decode_responses=True, protocol=2) as redis, \
+                asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=1, max_size=2) as db:
+            await redis.xadd(stream, {"event": event})
+            await redis.xgroup_create(stream, worker.GROUP, id="0")
+            await redis.xreadgroup(worker.GROUP, "crashed", {stream: ">"})
+            # Simulate death after commit and before XACK. Also leave a fresh entry.
+            await db.execute(worker.INSERT, event)
+            other = uuid4()
+            await redis.xadd(stream, {"event": event.replace(str(trace), str(other))})
+            task = asyncio.create_task(worker.drain(db, redis, "restart", idle=0))
+            try:
+                async with asyncio.timeout(5):
+                    while await redis.xlen(stream):
+                        if task.done():
+                            await task
+                        await asyncio.sleep(.05)
+                assert (await redis.xpending(stream, worker.GROUP))["pending"] == 0
+                assert await db.fetchval("SELECT count(*) FROM traces WHERE id IN ($1,$2)", trace, other) == 2
+            finally:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+                await redis.delete(stream)
+                await db.execute("DELETE FROM traces WHERE id IN ($1,$2)", trace, other)
+
+    asyncio.run(check())

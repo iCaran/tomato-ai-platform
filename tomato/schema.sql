@@ -64,3 +64,16 @@ CREATE TABLE IF NOT EXISTS request_usage (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS usage_trace ON request_usage(team_id, trace_id);
+
+CREATE TABLE IF NOT EXISTS traces (
+    id uuid PRIMARY KEY,
+    at timestamptz NOT NULL,
+    team_id bigint,
+    status integer NOT NULL,
+    latency_ms double precision NOT NULL,
+    tokens bigint NOT NULL,
+    cost_inr numeric NOT NULL,
+    reserved boolean NOT NULL,
+    detail jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS traces_recent ON traces(at DESC);

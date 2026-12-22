@@ -3,7 +3,6 @@ import json
 import random
 from contextlib import aclosing, nullcontext
 from copy import deepcopy
-from uuid import uuid4
 
 import asyncpg
 import httpx
@@ -11,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from redis.exceptions import RedisError
 
-from . import cache, guards, limits, routing
+from . import cache, guards, limits, routing, tracing
 from .config import ENDPOINTS, IMPORTED_SIGNATURE, MODELS, PRIVATE_FIELDS
 from .control import admin, bearer, digest
 
@@ -207,7 +206,7 @@ async def backoff(retry):
     await asyncio.sleep(delay + random.uniform(0, delay / 2))
 
 
-async def dispatch(state, body, team, headers, chaos, route="", bypass=False):
+async def dispatch(state, body, team, headers, chaos, route="", bypass=False, trace=None):
     await limits.check_rpm(state, team, headers["x-tomato-trace-id"])
     topics = team.get("blocked_topics")
     if topics:
@@ -230,6 +229,8 @@ async def dispatch(state, body, team, headers, chaos, route="", bypass=False):
         if team["is_eval"] and team.get("cache_ttl"):
             limits.bound(dict(body))
         key, hit = await cache.lookup(state, team, original, route)
+        if trace is not None and (key or hit):
+            trace["cache"] = "hit" if hit else "miss"
     if hit:
         result = cache.replay(hit, headers)
     else:
@@ -246,6 +247,8 @@ async def dispatch(state, body, team, headers, chaos, route="", bypass=False):
                             parts.append(part)
                             size += len(part)
                             finished = item["choices"][0].get("finish_reason") == "stop"
+                    if trace is not None and "error" in item:
+                        trace["outcome"] = "interrupted"
                     yield event(item)
                 if key and finished:
                     await cache.save(state.db, key, headers, "".join(parts))
@@ -401,8 +404,8 @@ async def breakers(request: Request):
 @router.post("/v1/chat/completions")
 async def completions(request: Request):
     state = request.app.state
-    headers = {"x-tomato-trace-id": str(uuid4()), "x-tomato-cache": "miss",
-               "x-tomato-fallback": "false", "x-tomato-provider": "", "x-tomato-model": ""}
+    headers = request.state.routing_headers
+    trace = request.state.trace
     try:
         key = bearer(request)
         route = request.headers.get("x-tomato-route", "").strip() or request.url.path
@@ -414,11 +417,15 @@ async def completions(request: Request):
         )
         if not team or (team["is_eval"] and not state.enable_eval_hooks):
             raise HTTPException(401, "Invalid API key")
+        trace.update(team_id=team["id"], route=tracing.preview(route))
         original = await request.json()
         body = guards.redact(original)
         validate(body)
+        trace.update(streaming=body.get("stream", False),
+                     prompt=tracing.preview(body["messages"][-1].get("content"))
+                     if body["messages"][-1]["role"] == "user" else "")
         bypass = body != original or "no-" in request.headers.get("cache-control", "").lower()
-        source = dispatch(state, body, team, headers, request.headers.get("x-tomato-chaos"), route, bypass)
+        source = dispatch(state, body, team, headers, request.headers.get("x-tomato-chaos"), route, bypass, trace)
         # Do not commit HTTP headers until a provider yields a usable response.
         first = await anext(source)
         if body.get("stream"):
@@ -434,5 +441,6 @@ async def completions(request: Request):
         status, message = 400, "Invalid chat request"
     payload = error(status, message)
     if message == "Blocked topic":
+        trace["outcome"] = "blocked"
         payload["error"]["code"] = "blocked_topic"
     return JSONResponse(payload, status_code=status, headers=headers)
