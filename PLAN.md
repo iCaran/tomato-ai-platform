@@ -6,10 +6,10 @@ Work in order. Keep the code small enough to explain in a live walkthrough. For 
 
 ### 1. M1 · Deploy the gateway first
 
-- [ ] Verify model IDs, pricing, streaming and tool behavior in official Gemini and Groq docs. Record sources and provider differences in one config file.
-- [ ] Set up the shared Docker image, web process, Postgres, Redis and `.env.example`. Add team keys, Bearer authentication and both flag-gated eval endpoints from the [contract](docs/SPEC.md).
-- [ ] Implement one httpx adapter for normal replies, SSE and tools. Deploy the web process.
-- [ ] **Live** — Create teams, reject an invalid key, list providers and complete a chat, stream and tool round trip on each provider. Check both eval routes with the flag off and on.
+- [x] Verify model IDs, pricing, streaming and tool behavior in official Gemini and Groq docs. Record sources and provider differences in one config file.
+- [x] Set up the shared Docker image, web process, Postgres, Redis and `.env.example`. Add team keys, Bearer authentication and both flag-gated eval endpoints from the [contract](docs/SPEC.md).
+- [x] Implement one httpx adapter for normal replies, SSE and tools. Deploy the web process.
+- [x] **Live** — Create teams, reject an invalid key, list providers and complete a chat, stream and tool round trip on each provider. Check both eval routes with the flag off and on.
 
 ### 2. M2 · Route and recover
 
