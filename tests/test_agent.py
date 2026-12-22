@@ -87,7 +87,9 @@ def test_review_and_limits(client):
     state.http.post.return_value = httpx.Response(429, text="private")
     response = client.post("/chat", json=turn)
     assert response.status_code == 429 and "private" not in response.text
-    state.redis.eval.return_value = 13
+    assert state.redis.eval.await_args_list[-2].args[2] == f"agent:rpm:visitor:{client.cookies['visitor']}"
+    state.redis.eval.side_effect = [0, 13, 13]
+    assert client.post("/chat", json=turn).headers["retry-after"] == "13"
     assert client.post("/chat", json=turn).headers["retry-after"] == "13"
     assert state.http.post.await_count == 9
 

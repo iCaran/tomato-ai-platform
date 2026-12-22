@@ -129,9 +129,11 @@ async def chat(turn: Turn, request: Request, response: Response):
     result = {"calls": [], "traces": [], "reply": "Please include one order number, without a custom amount."}
     numbers = re.findall(r"\d+", turn.message)
     try:
-        retry = await state.redis.eval(WINDOW, 1, f"agent:rpm:{request.client.host}", 10, uuid4().hex)
-        if retry:
-            raise HTTPException(429, "Too many turns. Try again shortly.", headers={"Retry-After": str(retry)})
+        # A proxy may change the peer address between turns. Keep both limits.
+        for scope in (f"visitor:{session}", f"peer:{request.client.host}"):
+            retry = await state.redis.eval(WINDOW, 1, f"agent:rpm:{scope}", 10, uuid4().hex)
+            if retry:
+                raise HTTPException(429, "Too many turns. Try again shortly.", headers={"Retry-After": str(retry)})
         messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": turn.message}]
         for _ in range(6):
             resp = await state.http.post(state.gateway_base_url + "/v1/chat/completions",
