@@ -494,8 +494,9 @@ def test_redact_before_classifier_provider_and_ledger(setup, caplog):
     assert [c["model"] for c in calls] == [config.SMALL, config.LITE]
     assert limits.reserve.await_count == 2
     limits.check_rpm.assert_awaited_once()
-    for text in [*map(str, calls), str(limits.reserve.await_args_list), caplog.text]:
-        assert all(p not in text for p in ("91234", "415", "example.com", "8123456789", "abcde", "2345 6789"))
+    reservations = [call.args[2] for call in limits.reserve.await_args_list]
+    for text in [*map(str, calls), str(reservations), caplog.text]:
+        assert all(p not in text for p in ("91234", "555-0132", "example.com", "8123456789", "abcde", "2345 6789"))
     user, assistant, result = calls[-1]["messages"]
     assert user["content"][0]["text"] == "Order ID: 9876543210, ₹123456789012.50. Reach [PHONE] or [PHONE]"
     assert json.loads(assistant["tool_calls"][0]["function"]["arguments"]) == {

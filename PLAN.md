@@ -29,8 +29,9 @@ Work in order. Keep the code small enough to explain in a live walkthrough. For 
 
 ### 5. M5 · Apply guardrails
 
-- [ ] Redact phone, email, Aadhaar and PAN before logging or sending text to any provider, including embeddings. Enforce blocked topics before cache lookup. Validate JSON against the requested schema and retry repair once.
-- [ ] **Live** — Use synthetic PII to check outbound text and logs. Verify a blocked topic cannot get a cached answer. Exercise valid output, successful repair and failure after one repair.
+- [x] Redact phone, email, Aadhaar and PAN before logging or sending text to any provider, including embeddings. Enforce blocked topics before cache lookup. Validate JSON against the requested schema and retry repair once.
+- [x] **Live** — Check synthetic PII by echo and logs. Exercise topic changes, valid output, successful repair and failure after one repair.
+- [ ] **After M4** — Verify a blocked topic cannot get a cached answer.
 
 ### 6. M6 · Compare and promote prompts
 

@@ -113,3 +113,10 @@
 - **Problems and fixes** — Team 9 failed the live echo check. Email and PAN replacement changed offsets used for later numbers. Match against the same transformed string when reading adjacent labels.
 - **Checks run** — 96 unit tests passed. Live rerun pending deployment.
 - **What to check yourself** — Review the combined synthetic example in scripts/smoke.py.
+
+## M5 live verification and CI fixtures
+
+- **Built** — Checked c6729d8 on Railway with scripts/smoke.py --guards-only. Team 10 echoed the five placeholders with order and amount intact. No synthetic markers appeared in the Railway web runtime logs searched from 06:07:36 UTC.
+- **Checks run** — The valid answer settled one call, streamed repair settled two (9d6d3d57-f50a-4ad3-a8f5-e1e78356bbe5), and the impossible schema returned 502 after two (44f3e9db-7a7a-4595-8b46-5a3dff9ea74a). Repeating an allowed prompt after setting a block returned blocked_topic. The paraphrase settled one call and the allowed request two. This verifies policy changes, but cache hits still await M4.
+- **Problems and fixes** — CI's control-plane mock replied ok to the classifier and another test blocked its own prompt. Added a classifier verdict, a separate keyword rejection and a two-charge assertion for one RPM slot. Scoped redaction assertions to request bodies to avoid accidental matches in random trace IDs. Local unit suite passed 96 tests.
+- **What to check yourself** — Inspect team 10's admin usage by the two traces above. Run the cache-specific check once M4 exists.

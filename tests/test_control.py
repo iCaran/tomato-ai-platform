@@ -37,7 +37,11 @@ def client(monkeypatch):
             assert body["max_tokens"] == 512
             chunk = {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": usage}
             return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
-        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}], "usage": usage})
+        decision = body["messages"][0]["role"] == "system"
+        if decision:
+            assert body["model"] == SMALL
+        answer = "ALLOW" if decision else "ok"
+        return httpx.Response(200, json={"choices": [{"message": {"content": answer}}], "usage": usage})
 
     with TestClient(app) as test:
         monkeypatch.setattr(app.state, "http", httpx.AsyncClient(transport=httpx.MockTransport(provider)))
@@ -74,7 +78,10 @@ def test_team_keys_and_settings(client):
 def test_eval_limits(client):
     assert client.get("/api/eval/providers").json() == {"providers": ["gemini", "groq"]}
     assert client.post(EVAL, json={"rpm": 1000}).status_code == 422
-    team = client.post(EVAL, json={"rpm": 1, "blocked_topics": ["test"]}).json()
+    blocked = client.post(EVAL, json={"blocked_topics": ["test"]}).json()
+    denied = client.post(CHAT, headers=auth(blocked["api_key"]), json=BODY)
+    assert denied.status_code == 400 and denied.json()["error"]["code"] == "blocked_topic"
+    team = client.post(EVAL, json={"rpm": 1, "blocked_topics": ["sports"]}).json()
     assert set(team) == {"api_key"}
     headers = auth(team["api_key"])
     r = client.post(CHAT, headers=headers, json={**BODY, "stream": True, "max_tokens": 8000})
@@ -84,7 +91,8 @@ def test_eval_limits(client):
     assert client.post(CHAT, headers=auth(empty["api_key"]), json=BODY).status_code == 429
     row = client.portal.call(app.state.db.fetchrow, """SELECT spent_inr, used_tokens, blocked_topics
                        FROM teams WHERE is_eval AND rpm=1 ORDER BY id DESC LIMIT 1""")
-    assert tuple(row) == (Decimal("0.0028"), 20, ["test"])
+    # One RPM slot covers both the Groq classifier and the Gemini completion.
+    assert tuple(row) == (Decimal("0.00333"), 40, ["sports"])
 
 
 def test_team_route_settings(client):

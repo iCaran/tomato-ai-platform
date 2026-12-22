@@ -45,7 +45,7 @@ Pass `Authorization: Bearer <ADMIN_TOKEN>` to all routes below. Missing server c
 | GET or POST /api/admin/teams/{id}/keys | List IDs and timestamps or issue a new key |
 | DELETE /api/admin/teams/{id}/keys/{key_id} | Revoke a key, including the initial key |
 
-Settings are policy (cheapest, fastest or best_quality), route_policies, token_budget, budget_inr, rpm, blocked_topics, cache_threshold (0–1) and cache_ttl (seconds). Ordinary team budget enforcement, cache and topic checks come in M3–M5.
+Settings are policy (cheapest, fastest or best_quality), route_policies, token_budget, budget_inr, rpm, blocked_topics, cache_threshold (0–1) and cache_ttl (seconds). Budget and topic checks are active. Cache settings are reserved for M4.
 
 ### Public eval
 
