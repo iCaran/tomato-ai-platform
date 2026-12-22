@@ -13,9 +13,9 @@ Work in order. Keep the code small enough to explain in a live walkthrough. For 
 
 ### 2. M2 · Route and recover
 
-- [ ] Rank providers per route by cost, speed or quality. Apply team policy to unknown models. Add bounded retries with backoff, fallback and a circuit breaker. Retry streams only before sending output.
-- [ ] Test 429, 5xx, timeout, breaker opening, cooldown and recovery. Scope chaos injection to one request.
-- [ ] **Live** — Exercise all three policies with `"auto"`. Force each provider to fail in turn using `X-Tomato-Chaos`. Verify a successful reply from the other provider and a healthy next request.
+- [x] Rank providers per route by cost, speed or quality. Apply team policy to unknown models. Add bounded retries with backoff, fallback and a circuit breaker. Retry streams only before sending output.
+- [x] Test 429, 5xx, timeout, breaker opening, cooldown and recovery. Scope chaos injection to one request.
+- [x] **Live** — Exercise all three policies with `"auto"`. Force each provider to fail in turn using `X-Tomato-Chaos`. Verify a successful reply from the other provider and a healthy next request.
 
 ### 3. M3 · Enforce limits and account for usage
 

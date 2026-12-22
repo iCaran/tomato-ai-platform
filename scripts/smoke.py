@@ -19,6 +19,8 @@ TOOL = {"type": "function", "function": {
 }}
 PROMPT = [{"role": "user", "content": "Reply with just OK."}]
 LOOKUP = [{"role": "user", "content": "Use lookup for order 3. Reply only with its status."}]
+# Allow the gateway to finish three 90-second reads on each provider before the SDK gives up.
+SDK_TIMEOUT = 600
 
 
 def check(condition, message):
@@ -138,7 +140,7 @@ def main():
             team = http.post("/api/eval/team", json={})
             team.raise_for_status()
             with OpenAI(api_key=team.json()["api_key"], base_url=origin + "/v1",
-                        timeout=90, max_retries=0) as client:
+                        timeout=SDK_TIMEOUT, max_retries=0) as client:
                 run(client)
             if not os.getenv("ADMIN_TOKEN"):
                 print("M2 skipped, set ADMIN_TOKEN for policy and breaker checks")
@@ -152,7 +154,7 @@ def main():
         team.raise_for_status()
         print(f"admin smoke team {team.json()['id']} created")
         with OpenAI(api_key=team.json()["api_key"], base_url=origin + "/v1",
-                    timeout=90, max_retries=0) as client:
+                    timeout=SDK_TIMEOUT, max_retries=0) as client:
             if providers.status_code == 404:
                 run(client)
             routing_checks(http, admin, team.json(), client)
