@@ -29,6 +29,7 @@ services:
     environment:
       DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
       REDIS_URL: redis://redis:6379/0
+      AGENT_API_KEY: ${AGENT_API_KEY:-}
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -36,9 +37,13 @@ services:
   worker:
     <<: *app
     command: python -m tomato worker
+    ports: ["127.0.0.1:8002:8002"]
   agent:
     <<: *app
     command: python -m tomato agent
+    environment:
+      AGENT_API_KEY: ${AGENT_API_KEY:-}
+      GATEWAY_BASE_URL: http://web:8000
     ports: ["127.0.0.1:8001:8001"]
 
 volumes:

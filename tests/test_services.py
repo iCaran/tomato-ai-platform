@@ -1,5 +1,5 @@
-import asyncio
 import sys
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import asyncpg
@@ -10,7 +10,7 @@ from redis.exceptions import RedisError
 from tomato import __main__, agent, web, worker
 
 
-@pytest.mark.parametrize("service,port", [("web", 8000), ("agent", 8001)])
+@pytest.mark.parametrize("service,port", [("web", 8000), ("agent", 8001), ("worker", 8002)])
 def test_launch(monkeypatch, service, port):
     monkeypatch.setattr(sys, "argv", ["tomato", service])
     monkeypatch.setattr(__main__, "load_dotenv", Mock())
@@ -23,22 +23,30 @@ def test_launch(monkeypatch, service, port):
         monkeypatch.setenv("PORT", "9090")
 
 
-def test_agent():
+def test_agent(monkeypatch):
+    monkeypatch.setenv("GATEWAY_BASE_URL", "http://web:8000/")
+    monkeypatch.setenv("AGENT_API_KEY", "test-only")
     with TestClient(agent.app) as client:
+        assert agent.app.state.gateway_base_url == "http://web:8000"
+        assert agent.app.state.api_key == "test-only"
         assert client.get("/health").json() == {"status": "ok", "service": "agent"}
 
 
-def test_worker_waits(capsys):
-    async def check():
-        task = asyncio.create_task(worker.run())
-        await asyncio.sleep(0)
-        assert not task.done()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-    asyncio.run(check())
+def test_worker(capsys):
+    with TestClient(worker.app) as client:
+        assert client.get("/health").json() == {"status": "ok", "service": "worker"}
     assert "Worker ready" in capsys.readouterr().out
+
+
+def test_environment_contract():
+    from dotenv import dotenv_values
+
+    assert set(dotenv_values(".env.example")) == {
+        "DATABASE_URL", "REDIS_URL", "GEMINI_API_KEY", "GROQ_API_KEY", "ADMIN_TOKEN",
+        "DASHBOARD_ADMIN_PASSWORD", "DASHBOARD_DEMO_PASSWORD", "AGENT_API_KEY",
+        "ENABLE_EVAL_HOOKS", "USD_INR", "GATEWAY_BASE_URL",
+    }
+    assert Path("tomato/schema.sql").read_text().startswith("CREATE EXTENSION IF NOT EXISTS vector;")
 
 
 @pytest.mark.parametrize("error", [None, RedisError, asyncpg.PostgresError, TimeoutError])

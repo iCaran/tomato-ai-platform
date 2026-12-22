@@ -1,6 +1,17 @@
-import asyncio
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
 
 
-async def run():
+@asynccontextmanager
+async def lifespan(app):
     print("Worker ready (stub, no jobs consumed)", flush=True)
-    await asyncio.Event().wait()
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "service": "worker"}
