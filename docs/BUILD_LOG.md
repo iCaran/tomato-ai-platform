@@ -233,3 +233,8 @@
 - **Live** — With gateway f4c0063, 36/36 passed across six teams and 94 unique traces. Gemini chaos served streamed tools on Groq 120B after 20B throttled. Groq chaos served them on Gemini Flash-Lite. Both continuations returned shipped. [JSON repair](https://web-production-06108bec.up.railway.app/dashboard/1751aa6b-1419-41ae-9cff-e475f991e402) showed 178 aggregate tokens and 99 for the answer. [Replay](https://web-production-06108bec.up.railway.app/dashboard/d01d9795-33f0-4761-9756-e20e373739a5) showed zero. Ten distinct uncached requests passed in 5.40 seconds. All 50 warm streams matched, with server p95 of 151.56 ms. Restored disabled hooks and confirmed web health 200 and both hook responses 404. The two full runs created twelve persistent eval teams.
 - **Tests** — Python 3.12 passed 179 local tests with 16 integration tests deselected. GitHub Actions passed on f4c0063 including integration tests.
 - **What to check yourself** — Reconcile the earlier hold against provider records. Time 50 uncached streams with upstream spans to evaluate G2. Review the printed checklist for admin operations, queue failures, private data and the separate refund service.
+
+### Local stream load
+- Built a 50-way ASGI test with unique responses and a barrier to prove overlap. Docker was unavailable so storage uses local stand-ins.
+- The first mock omitted finish_reason and triggered a stream error. Added the stop event and counted timer overshoot as overhead. Gateway p95 was 29.06 ms, below the threshold.
+- Check by running python -m scripts.load. Compare with a separate real-storage run before extrapolating to Railway.
