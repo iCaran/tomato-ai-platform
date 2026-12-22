@@ -89,7 +89,7 @@ Eval teams start with 20,000 lifetime tokens. Only single-choice text and local 
 2. Add three services from this GitHub repo on main with the default root and Dockerfile. Railway can build each service independently. Set the service names, start commands and healthcheck paths below.
 3. In web > Variables > Raw Editor add the two references below. Set AGENT_API_KEY to a unique random secret of at least 32 bytes encoded as hex. Leave PORT automatic. Set worker DATABASE_URL and REDIS_URL to ${{web.DATABASE_URL}} and ${{web.REDIS_URL}}.
 4. Under Settings > Networking > Public Networking, generate domains for web and agent if missing. Keep worker private.
-5. In agent > Variables set `AGENT_API_KEY=${{web.AGENT_API_KEY}}` and `GATEWAY_BASE_URL=https://${{web.RAILWAY_PUBLIC_DOMAIN}}`. Only agent reads GATEWAY_BASE_URL. See [Railway variable references](https://docs.railway.com/variables/reference).
+5. In agent > Variables set `AGENT_API_KEY=${{web.AGENT_API_KEY}}` and `GATEWAY_BASE_URL=https://${{web.RAILWAY_PUBLIC_DOMAIN}}`. Set the same GATEWAY_BASE_URL on worker so it can run prompt evaluations. See [Railway variable references](https://docs.railway.com/variables/reference).
 6. Apply staged changes. Check the worker logs for `Worker ready` and verify /health on web and agent.
 
 | Service | Start command | Healthcheck |
@@ -111,7 +111,7 @@ Web never assumes an exchange rate.
 
 1. Set distinct ASCII passwords on web for DASHBOARD_ADMIN_PASSWORD and DASHBOARD_DEMO_PASSWORD. Use HTTPS. Unset passwords disable access for that role.
 2. Open /dashboard with HTTP Basic username demo (public password tomato-demo on the hosted instance). Select a trace ID for details. The public view uses numeric team IDs and excludes custom routes and chat text.
-3. Open a separate private window for username admin. This adds the redacted route and a redacted preview of the final user message. Both logins are read-only. Admin API writes still require ADMIN_TOKEN.
+3. Open a separate private window for username admin. This adds the redacted route and a redacted preview of the final user message. Trace views are read-only. Admin can promote a prompt on a completed evaluation. Admin API writes still require ADMIN_TOKEN.
 
 The last 24 hours include all recorded chat outcomes. Errors include HTTP failures, blocks, limits and interrupted streams. Cache rate counts eligible lookups only. Totals include outstanding ledger holds across all attempts. The table shows the latest 50 traces. Open /dashboard/{trace_id} for older requests.
 
@@ -124,3 +124,56 @@ Chat input is scrubbed before policy checks and provider attempts, including nes
 Teams with blocked topics get a case-insensitive keyword check and then a cheapest-route classifier on misses. An inconclusive classifier stops the request. A match returns HTTP 400 with `error.code=blocked_topic`.
 
 For `response_format.type=json_schema`, the gateway prompts with the schema and validates locally against Draft 2020-12. Use local references. Structured streams wait for a complete answer and emit one validated content chunk plus optional usage. Invalid output gets one repair on the same model, then HTTP 502 if still invalid. All paid calls share one trace and one RPM admission. Client usage describes the final answer, while the admin ledger includes auxiliary calls.
+
+## M6 · Prompts and evaluations
+
+Templates are shared across teams. Use synthetic or sanitized text only. Anyone with a team key can invoke a live prompt. Admins can read stored templates, cases and answers. These records persist in Postgres. Demo users see pair summaries and failed case numbers.
+
+Send a team Bearer key to `POST /v1/chat/completions` with this body.
+
+```json
+{
+  "model": "gemini-3.5-flash-lite",
+  "tomato_prompt": {
+    "name": "refund-intent",
+    "variables": {"message": "The drink was missing from my combo."}
+  }
+}
+```
+
+For the OpenAI SDK, pass `messages=[]` and supply `tomato_prompt` inside `extra_body`. The gateway renders one user message, applies normal redaction and guards, skips cache and returns `x-tomato-prompt-version`. Variable names must match exactly. Substituted strings are never interpreted as templates.
+
+Use the admin Bearer token under `/api/admin`.
+
+| Method and path | Body or result |
+| --- | --- |
+| POST /prompts | `{"name":"intent","template":"Classify {message}"}` creates live v1. Repeat with the same name to append a draft. |
+| GET /prompts | Lists templates in version order and the live number. |
+| POST /prompts/intent/promote/2 | Selects v2 immediately. Promote 1 to roll back. |
+| POST /datasets | `{"name":"sample","cases":[{"variables":{"message":"Where is my refund?"},"expected":"refund_status"}]}` creates an immutable dataset. |
+| GET /datasets/sample | Lists the cases. |
+| POST /runs | `{"prompt":"intent","dataset":"sample","team_id":1,"versions":[1,2],"models":["gemini-3.5-flash-lite","openai/gpt-oss-20b"]}` returns an ID and dashboard URL. Use your private team's ID. |
+| GET /runs/1 | Returns progress, failures and metrics for each pair. |
+
+### Reproduce the refund comparison
+
+1. Set `BASE_URL` and `ADMIN_TOKEN` for the seed script. Configure both provider keys and `USD_INR` on web. Set `GATEWAY_BASE_URL` on worker. Compose supplies the internal URL.
+2. Run `python scripts/refund_eval.py`. Each invocation submits a paid 80-request comparison. It reuses the sample team with a cumulative ₹10 budget and verifies existing examples before resubmitting.
+3. Open the returned URL under the gateway domain. Refresh for progress. Use the dashboard admin login and select **Promote** on either row of the desired version. This changes the prompt across models. It does not change routing.
+
+Redis Streams wakes the worker. Postgres holds the queue and completed case results. One worker processes a run at a time, with at most one request per provider in flight. A crash after generation but before saving can repeat that request. The worker issues a temporary team key and uses the gateway with no cache or fallback. The default pair is Flash-Lite and GPT-OSS 20B. Each request uses temperature 0 and a 512-token cap.
+
+Accuracy is case-sensitive exact match after trimming surrounding whitespace. Errors count as misses. Latency is mean worker-to-gateway round-trip time including retries, excluding pacing and queue wait. INR is the sum of trace ledger charges at configured token prices and exchange rates. Holds and incomplete accounting are marked separately.
+
+### [Live refund results · run 3](https://web-production-06108bec.up.railway.app/dashboard/runs/3)
+
+All 80 calls completed using the examples committed in 9e53e84. Earlier runs hit the Groq 20B quota. To use the same models as run 3, submit `"models":["gemini-3.5-flash-lite","openai/gpt-oss-120b"]` on a new run with prompt `refund-intent` and dataset `refund-messages-20`. A provider delay over 60 seconds stops that model's remaining cases. Skips count as misses and are excluded from mean latency.
+
+| Model | Version | Accuracy | Mean ms | Total INR | Failed case |
+| --- | --- | ---: | ---: | ---: | --- |
+| Gemini 3.5 Flash-Lite | v1 | 19/20 | 1,046 | 0.038299 | #17 → cancel |
+| Gemini 3.5 Flash-Lite | v2 | 19/20 | 2,315 | 0.074224 | #19 → refund_status |
+| Groq GPT-OSS 120B | v1 | 19/20 | 3,933 | 0.183320 | #17 → not_delivered |
+| Groq GPT-OSS 120B | v2 | 19/20 | 4,424 | 0.191060 | #17 → not_delivered |
+
+Case 17 asks for an ETA and explicitly rejects cancellation (other). Case 19 requests a refund for sour milk (quality). V1 remains live. Both models tied on accuracy and v1 was cheaper and faster in this sample. Provider conditions and retries affect timing.

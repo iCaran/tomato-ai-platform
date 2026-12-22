@@ -35,8 +35,8 @@ Work in order. Keep the code small enough to explain in a live walkthrough. For 
 
 ### 6. M6 · Compare and promote prompts
 
-- [ ] Add the control plane API for versioned prompts, variables, datasets and promotion. Run evals in the worker through the gateway, bypassing the cache for fair comparisons.
-- [ ] **Live** — Compare v1 and v2 on two models using the same dataset. Inspect accuracy, latency and cost for all four combinations. Promote a version and confirm the next request uses it without a deploy.
+- [x] Add the control plane API for versioned prompts, variables, datasets and promotion. Run evals in the worker through the gateway, bypassing the cache for fair comparisons.
+- [x] **Live** — Compare v1 and v2 on two models using the same dataset. Inspect accuracy, latency and cost for all four combinations. Promote a version and confirm the next request uses it without a deploy.
 
 ### 7. M7 · Trace requests and show metrics
 

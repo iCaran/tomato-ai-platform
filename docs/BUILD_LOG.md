@@ -182,3 +182,10 @@
 - **Built** — Admins can compare both template texts alongside escaped case details. Demo continues to omit text.
 - **Checks run** — [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/51025926392) passed. On Railway, posting the dashboard form on run 1 returned 303. The next chat reported v2. Promoting v1 by API restored v1 on the following chat without a deploy. Both calls returned 200 with cache misses. Revoked the temporary key.
 - **What to check yourself** — Review account quota before rerunning. Inspect the sour milk complaint on run 1, where Gemini v2 returned refund_status.
+
+### M6 completed live comparison
+
+- **Built and verified** — [Run 3](https://web-production-06108bec.up.railway.app/dashboard/runs/3) on b59983c used Gemini Flash-Lite and Groq GPT-OSS 120B. All four pairs matched 19/20. See README for per-pair costs, latency and errors. Kept v1 live given the tie and lower measured cost and latency.
+- **Problems and fixes** — The 20B quota prevented a complete comparison. Changed only the Groq model for run 3. The original 20 examples and both templates stayed unchanged. No holds, skipped cases or missing costs in run 3. Team 21 retained zero keys. Runs 1–3 and the two rollout chats accounted for ₹0.879107340204 on its ledger, including ₹0.486903617508 for run 3. Direct provider quota probes are outside the gateway ledger.
+- **Checks run** — Python 3.12 passed 151 local tests. [GitHub CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/51027111013) passed including integration tests. Verified admin and demo HTML for case 19, template visibility and admin promotion availability.
+- **What to check yourself** — Review the classification of delivery ETA questions under other and quality complaints under quality. Twenty synthetic cases give limited evidence for changing production behavior.
