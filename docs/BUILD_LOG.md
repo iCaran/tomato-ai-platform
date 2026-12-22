@@ -134,3 +134,10 @@
 - **Problems and fixes** — An initial smoke run stopped with ValueError during usage checks. The cause was not reproduced. A rerun passed billing, disconnect and both providers' tool checks before the terminal session was lost. Resumed with the routing and guard functions from scripts/smoke.py on fresh team 15. Both fallback directions passed and both breakers closed.
 - **Checks run** — The mixed echo preserved order and amount. A search of Railway web logs from 09:14 UTC through the guard run found none of the synthetic PII markers. Valid JSON settled once. Streamed repair (9fbc4ee9-b690-4b41-9762-46f875e2126c) and failed repair (88b91e74-9c42-49c5-a5cb-3b1224b8dbff) each settled twice. Keyword, paraphrase and allowed cases passed. Cleared team 15's topic settings before routing checks.
 - **What to check yourself** — Compare the two repair traces in the team 15 usage ledger. Cache-specific verification remains pending M4.
+
+## M4 semantic cache
+
+- **Built** — Added exact lookup, scoped pgvector cosine search, expiry, per-team counters and SSE replay. Store only final assistant text, hashes, model, vector and timestamps. Bypass active topic policies so a hit never needs a classifier completion.
+- **Problems and fixes** — Gemini's OpenAI embedding response omitted usage. Keep embeddings separate from the completion ledger. A May/June swap scored 0.973081. Require ordered matching facts at every threshold and use a strict 0.98 default for new teams. Leave previously saved settings intact.
+- **Checks run** — Measured ten synthetic pairs using Gemini Embedding 2. Python 3.12 passed 138 local tests before the final guard adjustments. Docker is unavailable locally. Added a CI test with pgvector and identical synthetic vectors for near-misses, plus a deployed check in scripts/smoke.py --cache-only.
+- **What to check yourself** — Review the measured pairs and try your own team's common IDs and wording. Use TTL zero for changing data.

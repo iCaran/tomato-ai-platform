@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from tomato.config import FLASH, LITE, SMALL
+from tomato.config import EMBED_DIM, EMBED_MODEL, EMBED_PREFIX, EMBED_URL, FLASH, LITE, SMALL
 from tomato.web import app
 
 pytestmark = pytest.mark.integration
@@ -32,6 +32,8 @@ def client(monkeypatch):
 
     def provider(request):
         body = json.loads(request.content)
+        if str(request.url) == EMBED_URL:
+            return httpx.Response(503)
         usage = {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}
         if body.get("stream"):
             assert body["max_tokens"] == 512
@@ -212,6 +214,8 @@ def test_concurrent_team_hold(client):
     calls = []
 
     def provider(request):
+        if str(request.url) == EMBED_URL:
+            return httpx.Response(503)
         calls.append(json.loads(request.content)["max_tokens"])
         return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
 
@@ -222,3 +226,66 @@ def test_concurrent_team_hold(client):
     assert sorted(r.status_code for r in results) == [200, 429]
     assert len(calls) == 1 and 0 < calls[0] < 500
     assert client.get(url, headers=admin).json()["used_tokens"] == 500
+
+
+def test_pgvector_cache(client):
+    admin = auth("test-admin")
+    def create():
+        return client.post(ADMIN, headers=admin, json={
+            "name": secrets.token_hex(12), "cache_threshold": 0}).json()
+
+    team, other = create(), create()
+    url = f"{ADMIN}/{team['id']}"
+    embeds, chats = [], []
+
+    def provider(request):
+        body = json.loads(request.content)
+        if str(request.url) == EMBED_URL:
+            assert body["model"] == EMBED_MODEL and body["dimensions"] == EMBED_DIM
+            assert body["input"].startswith(EMBED_PREFIX)
+            embeds.append(body["input"])
+            # Force cosine 1 even for changed facts. One orthogonal pair tests strict > 0.
+            v = [0, 1] if "Please explain" in embeds[-1] else [1, 0]
+            return httpx.Response(200, json={"data": [{"embedding": v + [0] * (EMBED_DIM-2)}]})
+        chats.append(body)
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {
+            "role": "assistant", "content": f"reply {len(chats)}"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5}})
+
+    app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+
+    def ask(text, expected="miss", owner=team, **options):
+        body = {"messages": [{"role": "user", "content": text}], "model": LITE, **options}
+        r = client.post(CHAT, headers=auth(owner["api_key"]), json=body)
+        assert r.status_code == 200 and r.headers["x-tomato-cache"] == expected
+        if expected == "hit":
+            trace = r.headers["x-tomato-trace-id"]
+            assert client.get(url + "/usage/" + trace, headers=admin).json() == []
+        return r
+
+    q = "What is your return policy?"
+    ask(q)
+    assert ask(q, "hit").json()["usage"]["total_tokens"] == 0
+    assert len(embeds) == len(chats) == 1
+    r = ask("What's your return policy?", "hit", stream=True, stream_options={"include_usage": True})
+    assert "reply 1" in r.text and '"completion_tokens":0' in r.text and "[DONE]" in r.text
+    assert len(embeds) == 2 and len(chats) == 1
+    saved = client.get(url, headers=admin).json()
+    assert saved["cache_hits"] == 2 and saved["cache_lookups"] == 3 and saved["cache_hit_rate"] == 2/3
+    assert saved["used_tokens"] == 15
+    ask(q, owner=other)
+    ask("Please explain your return policy.")
+    for text in ["order 123", "order 124", "cancel", "don't cancel", "coupon A", "coupon B",
+                 "return by May 12", "return by June 12"]:
+        ask(text)
+    ask(q, temperature=0.5)
+    ask(q, response_format={"type": "json_object"})
+    client.portal.call(app.state.db.execute,
+                       "UPDATE chat_cache SET expires_at=now() WHERE team_id=$1", team["id"])
+    ask(q)
+    client.patch(url, headers=admin, json={"blocked_topics": ["return policy"]}).raise_for_status()
+    denied = client.post(CHAT, headers=auth(team["api_key"]), json={
+        "model": LITE, "messages": [{"role": "user", "content": q}]})
+    assert denied.status_code == 400 and denied.json()["error"]["code"] == "blocked_topic"
+    client.patch(url, headers=admin, json={"blocked_topics": [], "cache_ttl": 0}).raise_for_status()
+    ask(q)

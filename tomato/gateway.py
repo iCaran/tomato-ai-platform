@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from redis.exceptions import RedisError
 
-from . import guards, limits, routing
+from . import cache, guards, limits, routing
 from .config import ENDPOINTS, IMPORTED_SIGNATURE, MODELS, PRIVATE_FIELDS
 from .control import admin, bearer, digest
 
@@ -134,13 +134,13 @@ async def events(response, include_usage, settle):
         normalize(chunk, seen, roles)
         if chunk["choices"]:
             last = chunk
-            yield event(chunk)
+            yield chunk
     if last is None or not any(c.get("finish_reason") for c in last["choices"]):
         raise ValueError
     if settle:
         await settle(usage)
     if include_usage and usage:
-        yield event({**last, "choices": [], "usage": usage})
+        yield {**last, "choices": [], "usage": usage}
 
 
 class Rejected(HTTPException):
@@ -207,7 +207,7 @@ async def backoff(retry):
     await asyncio.sleep(delay + random.uniform(0, delay / 2))
 
 
-async def dispatch(state, body, team, headers, chaos):
+async def dispatch(state, body, team, headers, chaos, route="", bypass=False):
     await limits.check_rpm(state, team, headers["x-tomato-trace-id"])
     topics = team.get("blocked_topics")
     if topics:
@@ -220,17 +220,39 @@ async def dispatch(state, body, team, headers, chaos):
         if verdict != "ALLOW":
             raise HTTPException(502, "Topic classifier gave no decision")
 
-    body = dict(body)
+    original = body
+    body = {**body, "messages": list(body["messages"])}
     stream = body.get("stream")
     usage = (body.get("stream_options") or {}).get("include_usage")
     validator = guards.structured(body)
-    async with aclosing(route_chat(state, body, team, headers, chaos)) as source:
-        if body.get("stream"):
-            async for item in source:
-                yield item
-            return
-        result = await anext(source)
-    if validator:
+    key = hit = None
+    if not bypass and not chaos and not topics:
+        if team["is_eval"] and team.get("cache_ttl"):
+            limits.bound(dict(body))
+        key, hit = await cache.lookup(state, team, original, route)
+    if hit:
+        result = cache.replay(hit, headers)
+    else:
+        async with aclosing(route_chat(state, body, team, headers, chaos)) as source:
+            if body.get("stream"):
+                # Forward immediately, but publish to other callers only after a clean finish.
+                parts, finished, size = [], False, 0
+                async for item in source:
+                    if key and item.get("choices") != []:
+                        part = cache.content(item, "delta")
+                        if part is None or finished or size + len(part) > 65536:
+                            key = None
+                        else:
+                            parts.append(part)
+                            size += len(part)
+                            finished = item["choices"][0].get("finish_reason") == "stop"
+                    yield event(item)
+                if key and finished:
+                    await cache.save(state.db, key, headers, "".join(parts))
+                yield "data: [DONE]\n\n"
+                return
+            result = await anext(source)
+    if validator and not hit:
         issue = guards.problem(validator, result)
         if issue:
             # One paid repair on the winning model, outside retries and fallback.
@@ -247,6 +269,10 @@ async def dispatch(state, body, team, headers, chaos):
                 result = await anext(repair)
             if guards.problem(validator, result):
                 raise HTTPException(502, "Response failed JSON Schema validation after one repair")
+    if key:
+        answer = cache.content(result, "message")
+        if answer and result["choices"][0].get("finish_reason") == "stop":
+            await cache.save(state.db, key, headers, answer)
     if stream:
         chunk = {**result, "object": "chat.completion.chunk"}
         counts = chunk.pop("usage", None)
@@ -323,8 +349,7 @@ async def route_chat(state, body, team, headers, chaos):
                 routing.finish(breaker, generation, success)
         if sent:
             if not success:
-                yield event(error(502, "Provider stream interrupted"))
-            yield "data: [DONE]\n\n"
+                yield error(502, "Provider stream interrupted")
             return
         if success:
             yield reply
@@ -383,14 +408,16 @@ async def completions(request: Request):
         route = request.headers.get("x-tomato-route", "").strip() or request.url.path
         team = key and await state.db.fetchrow(
             """SELECT t.id, COALESCE(t.route_policies ->> $2::text, t.policy) AS policy,
-                      t.rpm, t.is_eval, t.blocked_topics, k.id AS key_id
+                      t.rpm, t.is_eval, t.blocked_topics, k.id AS key_id, t.cache_ttl, t.cache_threshold
                FROM team_keys k JOIN teams t ON t.id=k.team_id WHERE k.digest=$1""", digest(key), route
         )
         if not team or (team["is_eval"] and not state.enable_eval_hooks):
             raise HTTPException(401, "Invalid API key")
-        body = guards.redact(await request.json())
+        original = await request.json()
+        body = guards.redact(original)
         validate(body)
-        source = dispatch(state, body, team, headers, request.headers.get("x-tomato-chaos"))
+        bypass = body != original or "no-" in request.headers.get("cache-control", "").lower()
+        source = dispatch(state, body, team, headers, request.headers.get("x-tomato-chaos"), route, bypass)
         # Do not commit HTTP headers until a provider yields a usable response.
         first = await anext(source)
         if body.get("stream"):

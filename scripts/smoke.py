@@ -128,7 +128,7 @@ def routing_checks(http, admin, team, client):
 
 def limit_checks(http, admin, team, client):
     path = "/api/admin/teams"
-    response = http.post(path, headers=admin, json={"name": f"limits-{uuid4()}", "rpm": 2})
+    response = http.post(path, headers=admin, json={"name": f"limits-{uuid4()}", "rpm": 2, "cache_ttl": 0})
     response.raise_for_status()
     limited = response.json()
     url = f"{path}/{limited['id']}"
@@ -271,6 +271,69 @@ def guard_checks(http, admin, team):
     print("topic keyword, paraphrase and allowed request OK")
 
 
+def cache_checks(http, admin):
+    path = "/api/admin/teams"
+
+    def create():
+        result = http.post(path, headers=admin, json={"name": f"cache-{uuid4()}"})
+        result.raise_for_status()
+        return result.json()
+
+    team, other = create(), create()
+    url = f"{path}/{team['id']}"
+    print("cache teams", team["id"], other["id"], "threshold", team["cache_threshold"])
+
+    def ask(text, expected="miss", owner=team, stream=False):
+        body = {"model": LITE, "messages": [{"role": "user", "content": text}],
+                "temperature": 0, "max_tokens": 512, "stream": stream}
+        if stream:
+            body["stream_options"] = {"include_usage": True}
+        r = http.post("/v1/chat/completions", timeout=SDK_TIMEOUT, json=body,
+                      headers={"Authorization": "Bearer " + owner["api_key"]})
+        if expected == "blocked":
+            check(r.status_code == 400 and r.json()["error"]["code"] == "blocked_topic", "Topic escaped")
+            print("warm cache blocked")
+            return
+        r.raise_for_status()
+        trace = r.headers["x-tomato-trace-id"]
+        print(owner["id"], text, r.headers["x-tomato-cache"], trace)
+        check(r.headers["x-tomato-cache"] == expected, f"Expected {expected}")
+        if stream:
+            parts = r.text.strip().split("\n\n")
+            check(parts[-1] == "data: [DONE]", "Missing stream end")
+            chunks = [json.loads(s[6:]) for s in parts[:-1]]
+            answer = "".join(c["delta"].get("content") or "" for p in chunks for c in p["choices"])
+            usage = chunks[-1]["usage"]
+        else:
+            answer = r.json()["choices"][0]["message"]["content"]
+            usage = r.json()["usage"]
+        if expected == "hit":
+            rows = http.get(f"{url}/usage/{trace}", headers=admin)
+            rows.raise_for_status()
+            check(not rows.json() and usage["total_tokens"] == 0, "Charged cache hit")
+        return answer
+
+    q = "What is your return policy?"
+    first = ask(q, stream=True)
+    check(first and first == ask(q, "hit") == ask("What's your return policy?", "hit", stream=True),
+          "Replay mismatch")
+    ask(q, owner=other)
+    http.patch(url, headers=admin, json={"blocked_topics": ["return policy"]}).raise_for_status()
+    ask(q, "blocked")
+    http.patch(url, headers=admin, json={"blocked_topics": [], "cache_threshold": 0}).raise_for_status()
+    for text in ("Explain the refund policy for order 123.", "Explain the refund policy for order 124.",
+                 "Cancel my order.", "Don't cancel my order."):
+        ask(text)
+    http.patch(url, headers=admin, json={"cache_ttl": 1}).raise_for_status()
+    time.sleep(1.2)
+    ask(q)
+    http.patch(url, headers=admin, json={"cache_threshold": team["cache_threshold"], "cache_ttl": 3600}).raise_for_status()
+    saved = http.get(url, headers=admin).json()
+    print("hits", saved["cache_hits"], "lookups", saved["cache_lookups"], "rate", saved["cache_hit_rate"])
+    check((saved["cache_hits"], saved["cache_lookups"], saved["cache_hit_rate"]) == (2, 8, 0.25),
+          "Incorrect hit rate")
+
+
 def main():
     load_dotenv()
     origin = os.environ["BASE_URL"].rstrip("/").removesuffix("/v1")
@@ -280,6 +343,8 @@ def main():
               "Expected 401 for an invalid key")
         print("invalid key -> 401")
         admin = {"Authorization": "Bearer " + os.getenv("ADMIN_TOKEN", "")}
+        if "--cache-only" in sys.argv:
+            return cache_checks(http, admin)
         providers = http.get("/api/eval/providers")
         if providers.status_code == 200:
             names = providers.json()["providers"]
@@ -298,7 +363,8 @@ def main():
                   "Unexpected eval route status")
             print("eval routes -> 404")
             check(os.getenv("ADMIN_TOKEN"), "Set ADMIN_TOKEN when eval hooks are off")
-        team = http.post("/api/admin/teams", json={"name": f"smoke-{uuid4()}"}, headers=admin)
+        # Usage and breaker probes need real provider calls even for identical prompts.
+        team = http.post("/api/admin/teams", json={"name": f"smoke-{uuid4()}", "cache_ttl": 0}, headers=admin)
         team.raise_for_status()
         print(f"admin smoke team {team.json()['id']} created")
         if "--guards-only" in sys.argv:
@@ -311,6 +377,7 @@ def main():
                 run(client)
             routing_checks(http, admin, team.json(), client)
             guard_checks(http, admin, team.json())
+            cache_checks(http, admin)
 
 
 if __name__ == "__main__":

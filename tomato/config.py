@@ -10,6 +10,15 @@ ENDPOINTS = {
     "groq": "https://api.groq.com/openai/v1/chat/completions",
 }
 
+# https://ai.google.dev/gemini-api/docs/embeddings#task-types-embeddings-2
+# https://ai.google.dev/gemini-api/docs/pricing#gemini-embedding-2
+# One string per vector. The OpenAI endpoint omits usage for embeddings.
+EMBED_URL = ENDPOINTS["gemini"].removesuffix("chat/completions") + "embeddings"
+EMBED_MODEL = "gemini-embedding-2"
+EMBED_DIM = 768
+EMBED_PREFIX = "task: sentence similarity | query: "
+EMBED_USD_PER_MILLION = Decimal("0.20")
+
 # https://ai.google.dev/gemini-api/docs/pricing#gemini-3.5-flash-lite
 # https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash
 # https://console.groq.com/docs/model/openai/gpt-oss-20b

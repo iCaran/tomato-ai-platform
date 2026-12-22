@@ -12,7 +12,9 @@ from .config import ENDPOINTS
 
 router = APIRouter()
 COLUMNS = """id, name, policy, route_policies, token_budget, budget_inr, rpm, blocked_topics,
-             cache_threshold, cache_ttl, is_eval, spent_inr, used_tokens"""
+             cache_threshold, cache_ttl, is_eval, spent_inr, used_tokens,
+             cache_hits, cache_lookups,
+             COALESCE(cache_hits::float / NULLIF(cache_lookups, 0), 0) AS cache_hit_rate"""
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Policy = Literal["cheapest", "fastest", "best_quality"]
 
@@ -25,7 +27,7 @@ class Settings(BaseModel):
     budget_inr: Decimal = Field(Decimal(100), ge=0, max_digits=18, decimal_places=6)
     rpm: int = Field(60, ge=1, lt=2**31)
     blocked_topics: list[Name] = Field(default_factory=list, max_length=100)
-    cache_threshold: float = Field(0.95, ge=0, le=1)
+    cache_threshold: float = Field(0.98, ge=0, le=1)
     cache_ttl: int = Field(3600, ge=0, lt=2**31)
 
 
