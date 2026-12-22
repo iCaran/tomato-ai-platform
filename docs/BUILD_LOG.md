@@ -238,3 +238,9 @@
 - Built a local 50-stream benchmark in 34a15f7. Added the missing finish_reason to the mock after the first attempt failed. All 50 replies matched. Gateway p95 was 29.06 ms with in-memory storage, excluding the provider barrier and scheduled delays.
 - Stopped and reverted the benchmark and README after two 34/36 live runs. The first reported an SSE error and trace mismatch (0e4dc6c1-a3ee-4d9a-b057-e8cb94b89030). The second reported an incomplete answer during G2 and a hold (647d94e1-c9ec-45d8-9404-ad2641206836). The image excludes scripts and docs, so causation is unproven. Set public hooks back to false.
 - Check both traces against provider records and establish a stable live baseline before retrying. Hindi, MCP and admin work did not start.
+
+## Security review at 89a72e9
+
+Scanned Git history and local reflog with detect-secrets and targeted patterns. Checked ignore rules, admin authentication, validation responses, trace previews and eval limits with synthetic inputs. The default suite passed 179 tests and excluded 16 integration tests. No production services were tested.
+
+Privacy checks found gaps. Findings were reported privately and no runtime changes or history edits were made because this was an audit. Verify deployment settings, retained traces and access logs, demo visibility and eval quotas before using real customer data.
