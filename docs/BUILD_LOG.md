@@ -68,7 +68,7 @@
 - **Built** — Deployed aa59eb8 to [Railway web](https://web-production-06108bec.up.railway.app/health) and completed the M1 checklist. [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/50980787400) passed all 33 tests plus the Compose service checks.
 - **Problems and fixes** — The initial run could not create a team. Configured the two provider keys and a new admin token on web with approval. Stored the admin token only in the ignored local .env and Railway web. Set USD_INR to 92.3532 using the [RBI reference rate](https://www.rbi.org.in/) for 21 December 2026. Enabled eval hooks for one run, then disabled them and verified both returned 404.
 - **Checks run** — Local and live SDK runs rejected invalid keys with 401, checked all five headers and completed same-provider and cross-provider streamed lookup calls in both directions. Each final answer contained shipped. Provider-reported total tokens for normal and streamed chat respectively were 7 and 7 for Gemini and 112 and 113 for Groq in the final local eval run. Live eval reported 8 and 7 for Gemini and 101 and 105 for Groq. Live with hooks off created a team through the admin API and reported 7 and 7 for Gemini and 110 and 105 for Groq.
-- **What to check yourself** — Review the two live smoke teams in the admin API. The reported counts are for the two short chat prompts per provider and exclude the tool turns. Refresh the fixed rate for later budget tests and leave public hooks disabled outside planned eval windows.
+- **What to check yourself** — Review the two live smoke teams in the admin API. The reported counts are for the two short chat prompts per provider and exclude the tool turns. Refresh the fixed rate for later budget tests.
 
 ## M2 routing and recovery
 
@@ -83,7 +83,7 @@
 - **Built** — Deployed e5ca3a7 to [Railway web](https://web-production-06108bec.up.railway.app/health). Added automatic policy checks against the admin snapshot, both directions of streamed tool failover and a fresh direct request after each injected failure.
 - **Problems and fixes** — The initial run on team 3 timed out waiting for the quality route. A direct Flash probe also exceeded 30 seconds. The SDK's 90-second timeout matched one gateway read. A focused run on team 4 with a longer timeout passed. Set the smoke client's timeout to 600 seconds to accommodate up to six 90-second reads and kept SDK retries off. Gateway timeouts are unchanged.
 - **Checks run** — [CI](https://github.com/iCaran/tomato-ai-platform/actions/runs/50983504210) passed 71 tests and the Compose checks. The complete live run on team 5 passed. Invalid auth returned 401 and both public eval hooks returned 404. All four tool continuations returned shipped. Cheapest and fastest selected openai/gpt-oss-20b, and best_quality selected gemini-3.8-flash. Failing either provider streamed lookup(3) from the other with usage and the fallback header. Each next direct request succeeded. Both admin breaker states ended closed. Trip, cooldown, failed probe, disconnect and recovery were exercised with controlled upstreams in tests.
-- **What to check yourself** — Review smoke teams 3–5, compare recent model timings after warm-up, and choose client timeouts with the gateway retry budget in mind. Leave eval hooks disabled outside evaluation windows.
+- **What to check yourself** — Review smoke teams 3–5, compare recent model timings after warm-up, and choose client timeouts with the gateway retry budget in mind.
 
 ## M3 usage and limits
 
@@ -250,4 +250,12 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - **Built** — Set `ENABLE_EVAL_HOOKS=true` on Railway production `web`. Railway redeployed the service successfully.
 - **Decisions** — Used the read-only providers route to verify the live flag without creating a team or making paid provider calls.
 - **Checks** — `GET /api/eval/providers` returned HTTP 200 and listed Gemini and Groq. The Python 3.12 suite passed 179 tests and deselected 16 integration tests.
-- **What to check yourself** — Open `/api/eval/providers` during the evaluation window. Set the flag back to `false` when the window ends.
+- **What to check yourself** — Open `/api/eval/providers` during the evaluation window. Compare the shared daily ceiling with `eval_spend`.
+
+## README and architecture handoff
+
+- **Built** — Compared both documents with local and remote main at `42e3bb0`. Reordered the README, kept the personal review section empty and documented request handling, storage and proposed scaling work. Added the same-commit documentation rule to AGENTS.md.
+- **Problem and fix** — The draft mixed the reverted benchmark with hosted measurements and described hooks as closed. Removed the mock results from the handoff docs. Kept the earlier cached p95 separate from the latest 34/36 grade. G2 had an incomplete answer and M7 reported a hold. The earlier SSE error belonged to a different run.
+- **Hosted evaluation** — Public hooks are enabled during the competition's automated evaluation. Each public team defaults to ₹5 with a ₹25 maximum and 20,000 tokens. Chat reservations and embedding allowances share a UTC daily limit. Railway lists `EVAL_DAILY_INR` but hides its value, so the docs identify ₹25 as the code default.
+- **Checks** — Both health URLs, the refund desk, provider discovery, the demo dashboard and run 3 returned HTTP 200. Discovery listed Gemini and Groq. Python 3.12 passed 179 tests with 16 integration tests deselected. No new paid grade or load run.
+- **What to check yourself** — Confirm the configured daily limit in Railway, reconcile the outstanding hold with provider records and try the same mock refund twice. Record personal observations in the empty README section.

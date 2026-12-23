@@ -1,0 +1,69 @@
+# Tomato architecture
+
+One Python 3.12 image runs three FastAPI processes. Web serves the OpenAI-compatible gateway, admin API and server-rendered dashboard. The worker persists traces and evaluates prompts. The agent owns the mock refund workflow. Only web needs provider credentials. The worker starts prompt evaluations when `GATEWAY_BASE_URL` is set.
+
+```mermaid
+flowchart LR
+    Client[Team client] -->|Bearer key| Web
+    Browser[Browser] -->|Chat| Agent
+    Browser -->|HTTP Basic| Web
+    Agent -->|Team key| Web
+    Agent -->|Visitor limits and mock writes| Redis
+    Web -->|Shared httpx adapter| Gemini
+    Web -->|Shared httpx adapter| Groq
+    Web -->|Embeddings| Gemini
+    Web -->|asyncpg| DB[(Postgres + pgvector)]
+    Web -->|RPM and eval notifications| Redis[(Redis)]
+    Web -->|After response| Buffer[Local trace queue]
+    Buffer -->|XADD| Redis
+    Redis -->|Streams| Worker
+    Worker -->|Traces and evaluation results| DB
+    Worker -->|Pinned calls via gateway| Web
+```
+
+## Request path
+
+1. Web assigns a trace ID and resolves the bearer key digest to a team. It expands a named prompt if present, redacts sensitive input and applies a rolling Redis limit once per key per request. Blocked topics trigger a keyword check and, on a miss, a classifier. An inconclusive classification stops the request.
+2. For eligible single-turn text, web checks a team-scoped exact key first. A semantic lookup uses a Gemini embedding, matching facts, expiry and a similarity threshold. A hit can replay as server-sent events (SSE) with zero chat usage. Tool conversations bypass this path.
+3. A known model selects the preferred route. Otherwise the route override or team policy ranks models. Before each paid chat attempt, web locks the team row, checks token and INR limits, records a reservation and commits. The lock is released before the network call. On the hosted instance, public eval hooks are enabled during the competition's automated evaluation. Each public team has a ₹5 default chat budget (₹25 maximum) and 20,000 tokens. Chat reservations and byte-based embedding allowances share a UTC daily limit across public teams (`EVAL_DAILY_INR`, ₹25 by default). Embedding allowances stay in `eval_spend` and do not enter the team chat ledger.
+4. The shared adapter retries transient failures with backoff and can switch providers before committing a stream. Web waits for the first usable event. Once streaming begins, a failure produces an SSE error and a terminator because restarting could duplicate text or tool calls. Schema requests buffer output for validation and allow one repair.
+5. Reported usage settles the chat reservation. Upstream 4xx responses release it at zero cost. Missing usage can leave a hold. The client sees the final answer's usage. The ledger also includes auxiliary attempts, so compare the trace with all its ledger rows before investigating a discrepancy.
+6. When the chat handler exits, even on error, web tries to queue a trace locally. A publisher writes to Redis Streams. The worker aggregates ledger rows, inserts the trace, then acknowledges and deletes the event. Pending messages can be reclaimed after 30 seconds. A duplicate insert is harmless because the trace ID is unique.
+
+## Data model
+
+Web applies [schema.sql](tomato/schema.sql) at startup. The services use plain SQL through asyncpg.
+
+| Store | Relationships and purpose |
+| --- | --- |
+| teams, team_keys | One team owns multiple hashed keys. Policies, limits, spend, token totals and cache counters live on the team. Revoking a key leaves historical usage intact. |
+| request_usage, eval_spend | Each reserved chat attempt records its trace, team, key, model, counts, conversion rate, INR and reservation state. One daily row caps shared public eval spend. |
+| chat_cache | Team ID, scope digest and prompt digest form the primary key. Rows hold an answer, model, expiry, fact digest and optional 768-dimensional vector. |
+| traces | One UUID per recorded request, including failures without a team. Indexed timestamps support recent views. JSON detail accompanies status, latency and aggregate usage. The ledger can exist before the trace. |
+| prompts, datasets | A prompt name maps to an array of templates and a live version number. A named dataset holds JSON cases. Both are shared, so use sanitized examples. |
+| runs, results | A run selects a prompt, dataset, team, versions and models. Each result is keyed by run, version, model and case number, with timing, answer or error and a trace reference. |
+| Redis | Rolling limits, visitor-scoped mock order changes with a 24-hour lifetime, trace events and evaluation wakeups. |
+
+### Two paths through the same gateway
+
+**Refunds.** The agent passes tool definitions to web and executes tools locally. The application determines eligibility and amount from fixed orders. Redis protects against duplicate writes within a visitor session. Each gateway chat request gets its own trace ID. A new visitor gets an independent simulation.
+
+**Evaluations.** Redis wakes the worker, which also polls Postgres for unfinished runs. An advisory lock serializes evaluation work. The worker uses a temporary team key, pins the model and skips completed result cells on restart. Promotion changes the live version pointer without a deploy.
+
+## Trade-offs
+
+- Synchronous reservations protect shared budgets during concurrent calls. Interrupted calls can tie up funds. Reconcile holds with provider evidence before releasing them.
+- The 1,024-event local queue keeps trace storage off the response path. A crash, full queue or failed publish can lose a trace before Redis can recover it. The dashboard is eventually consistent and cannot replace the ledger.
+- Process-local latency samples and circuit breakers avoid a coordination call. Replicas can disagree and restarts erase history.
+- Filtering by scope and normalized text before vector ranking limits accidental reuse. Large scopes still require distance calculations across eligible rows. Dynamic requests should opt out of caching.
+
+## What breaks first at 10×?
+
+For ten times the uncached traffic with unchanged quotas, **provider throttling is the first likely limit**. This is a forecast. [Live runs](docs/BUILD_LOG.md#groq-model-throttling) already saw Groq 429s. Retries consume additional capacity and fallback can transfer the burst to the second provider. The [cached replay check](README.md#hosted-concurrency-results) bypasses that work.
+
+These are proposed tests and changes for higher traffic.
+
+1. Track upstream 429s, attempts per request, time to first event and outstanding holds by model. Add shared per-model admission limits in Redis, honor provider retry windows and bound waiting. Return a clear 429 when capacity is exhausted. Reserve headroom for fallback.
+2. If quotas rise, measure team-row lock waits and database pool waits, especially for one busy team. Separate cache counters from the budget row and batch counter updates. Keep budget admission transactional.
+3. Watch the oldest pending trace, local drops and dashboard lag. Batch inserts and add consumers to the same group, acknowledging only committed events. If delivery must survive a web crash, persist an outbox before returning and measure the extra latency.
+4. Validate with 50 simultaneous uncached streams. Measure upstream spans per trace, exclude overlapping provider waits only once, then compute p95 across requests. Report incomplete streams and held reservations alongside latency.

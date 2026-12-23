@@ -5,6 +5,7 @@
 - Keep one repo, one Docker image and three processes. The web process runs the gateway and control plane, the worker handles traces and evals, and the agent runs the refund app.
 - Use plain functions. Avoid speculative abstraction. Write comments that explain why. Aim for under 3,000 lines of application code.
 - Give every feature a test. Run tests, then make small honest commits and push to `main`.
+- Whenever behaviour changes, update README.md and ARCHITECTURE.md in the same commit.
 - Never commit or print secrets. Check `git status` before committing. Keep `.env.example` current.
 - Never invent results or numbers. If you did not run something, say so.
 - Write from scratch. Do not look up or copy other participants' solutions.
