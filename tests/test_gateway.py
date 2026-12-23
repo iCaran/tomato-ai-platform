@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 from datetime import datetime
 from decimal import Decimal
@@ -643,6 +644,19 @@ def test_mixed_redaction_offsets():
 def test_adjacent_numbers(line, expected):
     assert gateway.guards.redact(line) == expected
 
+@pytest.mark.parametrize("token", [
+    "sk-proj-test_123-abc", "AIzaExample_123-abc", "gsk_example123",
+    "bEaReR\tfixture.test-1_2+/==",
+])
+def test_redact_credentials(token):
+    value = "Authorization: " + token
+    expected = "Authorization: [API_KEY]"
+    assert gateway.guards.redact_text(value) == expected
+    assert gateway.tracing.safe_route(value) == expected
+    assert json.loads(gateway.guards.redact(json.dumps({token: [value]}))) == {"[API_KEY]": [expected]}
+    assert gateway.guards.redact("task-list") == "task-list"
+
+
 def test_trace_outcomes(setup, monkeypatch):
     client, state = setup
     queue = state.traces
@@ -655,11 +669,14 @@ def test_trace_outcomes(setup, monkeypatch):
         assert item["id"] == response.headers["x-tomato-trace-id"]
         assert response.status_code == item["status"] == status
         assert item["outcome"] == outcome and "sample@" not in str(item)
+        assert "prompt" not in item and "[EMAIL]" not in str(item) and "hello" not in str(item)
         return item
 
     check(401, "error", headers={"Authorization": ""})
     state.db.fetchrow.return_value["blocked_topics"] = ["EMAIL"]
-    assert check(400, "blocked")["prompt"] == "[EMAIL]"
+    blocked = check(400, "blocked")
+    assert blocked["prompt_length"] == 7
+    assert blocked["prompt_sha256"] == hashlib.sha256(b"[EMAIL]").hexdigest()
     state.db.fetchrow.return_value["blocked_topics"] = []
     limits.check_rpm.side_effect = HTTPException(429, "limited")
     check(429, "limited")
@@ -670,6 +687,7 @@ def test_trace_outcomes(setup, monkeypatch):
     monkeypatch.setattr(gateway.cache, "lookup", AsyncMock(return_value=(None, dict(model=config.SMALL, answer="hi"))))
     item = check(200, "ok")
     assert item["cache"] == "hit" and item["streaming"]
+    assert item["prompt_length"] == 5 and item["prompt_sha256"] == hashlib.sha256(b"hello").hexdigest()
 
 
 def test_publish_failure_and_stall(setup, caplog):

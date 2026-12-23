@@ -78,6 +78,17 @@ CREATE TABLE IF NOT EXISTS traces (
 );
 CREATE INDEX IF NOT EXISTS traces_recent ON traces(at DESC);
 
+-- Older workers can still replay queued previews during a rolling deployment.
+CREATE OR REPLACE FUNCTION strip_trace_prompt() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.detail := NEW.detail - 'prompt';
+    RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE TRIGGER strip_trace_prompt BEFORE INSERT OR UPDATE OF detail ON traces
+    FOR EACH ROW WHEN (NEW.detail ? 'prompt') EXECUTE FUNCTION strip_trace_prompt();
+UPDATE traces SET detail = detail - 'prompt' WHERE detail ? 'prompt';
+
 CREATE TABLE IF NOT EXISTS prompts (
     name text PRIMARY KEY,
     versions text[] NOT NULL,

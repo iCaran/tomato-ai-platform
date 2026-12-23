@@ -94,7 +94,8 @@ def test_dashboard_roles(monkeypatch):
     trace_id = uuid4()
     db.fetchrow.return_value = dict(at="now", team_id=1, status=200, latency_ms=12, tokens=3,
         cost_inr=0, reserved=False, detail=dict(provider="groq", model="small", cache="hit",
-        route="private", prompt="<script>[EMAIL]", streaming=False, fallback=False, outcome="ok"))
+        route="private", prompt="<script>[EMAIL]", prompt_length=15, prompt_sha256="digest-only",
+        streaming=False, fallback=False, outcome="ok"))
     for key, value in dict(db=db, admin_token="api", dashboard_admin_password="one", dashboard_demo_password="two").items():
         monkeypatch.setattr(state, key, value, raising=False)
     client = TestClient(web.app)
@@ -105,6 +106,7 @@ def test_dashboard_roles(monkeypatch):
     assert "groq" in demo.text and "private" not in demo.text and "EMAIL" not in demo.text
     assert client.post("/api/admin/teams", auth=("demo","two"), json={"name":"bad"}).status_code == 401
     admin = client.get(url, auth=("admin","one"))
-    assert "private" in admin.text and "&lt;script&gt;[EMAIL]" in admin.text
+    assert "private" in admin.text and "EMAIL" not in admin.text
+    assert "digest-only" in admin.text and "digest-only" not in demo.text
     state.dashboard_admin_password = "two"
     assert client.get(url, auth=("admin","two")).status_code == 401

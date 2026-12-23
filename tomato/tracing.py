@@ -39,7 +39,7 @@ async def publisher(state, redis):
             await task
 
 
-def preview(text):
+def safe_route(text):
     if not isinstance(text, str) or len(text) > 4096:
         return ""
     return guards.redact_text(text).replace("\x00", "").encode("utf8", "replace").decode()[:240]

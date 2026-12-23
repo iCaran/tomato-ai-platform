@@ -184,7 +184,7 @@ Web never assumes an exchange rate.
 
 1. Set distinct ASCII passwords on web for DASHBOARD_ADMIN_PASSWORD and DASHBOARD_DEMO_PASSWORD. Use HTTPS. Unset passwords disable access for that role.
 2. Open /dashboard with HTTP Basic username demo (public password tomato-demo on the hosted instance). Select a trace ID for details. The public view uses numeric team IDs and excludes custom routes and chat text.
-3. Open a separate private window for username admin. This adds the redacted route and a redacted preview of the final user message. Trace views are read-only. Admin can promote a prompt on a completed evaluation. Admin API writes still require ADMIN_TOKEN.
+3. Open a separate private window for username admin. This adds the redacted route and, for a final user text message, its character count and SHA-256 after redaction. Trace views are read-only. Admin can promote a prompt on a completed evaluation. Admin API writes still require ADMIN_TOKEN.
 
 The dashboard aggregates traces recorded for the last 24 hours. Errors include HTTP failures, blocks, limits and interrupted streams. Cache rate counts eligible lookups only. Spend includes holds present when the worker summed each recorded trace. Missing traces can leave dashboard totals below the ledger. The table shows up to 50 recent traces from that window. Open /dashboard/{trace_id} for older requests.
 
@@ -192,7 +192,7 @@ The gateway tries to queue one event when each chat handler exits. A full queue,
 
 ## M5 guardrails
 
-The gateway applies pattern-based redaction to chat input before policy checks and provider attempts, including nested JSON strings and tool history. Use explicit order IDs (`ORD-`, `order_id`) and amount labels or currencies for long business numbers. Unlabelled digit strings can be ambiguous. The usage ledger stores metadata only. Redaction can miss sensitive values. Use synthetic data for the demo.
+The gateway applies pattern-based redaction to chat input before policy checks and provider attempts, including nested JSON strings and tool history. It masks `sk-`, `AIza`, `gsk_` keys and Bearer credentials. Use explicit order IDs (`ORD-`, `order_id`) and amount labels or currencies for long business numbers. Unlabelled digit strings can be ambiguous. The usage ledger stores metadata only. Web startup removes legacy message previews from traces. Redaction can miss sensitive values. Use synthetic data for the demo.
 
 Teams with blocked topics get a case-insensitive keyword check and then a cheapest-route classifier on misses. An inconclusive classifier stops the request. A match returns HTTP 400 with `error.code=blocked_topic`.
 

@@ -106,7 +106,8 @@ async def detail(trace_id: UUID, request: Request, role=Depends(login)):
               "Cache": d["cache"], "Fallback": d["fallback"], "Tokens": row["tokens"],
               "INR": format(row["cost_inr"], "f"), "Includes hold": row["reserved"]}
     if role == "admin":
-        fields.update({"Route": d["route"], "Last message (redacted)": d.get("prompt")})
+        fields.update({"Route": d["route"], "Prompt characters": d.get("prompt_length"),
+                       "Prompt SHA-256": d.get("prompt_sha256")})
     items = "".join(f"<dt>{k}</dt><dd>{escape(str(v)) if v not in ('',None) else '—'}</dd>"
                     for k,v in fields.items())
     return page(role, f'<h1>Trace details</h1><dl>{items}</dl><a href="/dashboard">All traces</a>')

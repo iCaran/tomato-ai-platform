@@ -9,6 +9,7 @@ from jsonschema.exceptions import SchemaError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
+CREDENTIAL = re.compile(r"(?i:\bbearer[ \t]+)[a-zA-Z0-9._~+/-]+=*|(?:\bsk-|AIza|gsk_)[a-zA-Z0-9_-]+")
 EMAIL = re.compile(r"[\w.%+'-]{1,64}@[\w-]+(?:\.[\w-]+)+")
 PAN = re.compile(r"(?i)\b[a-z]{5}[ -]?\d{4}[ -]?[a-z]\b")
 # Prefer complete Indian groups before a second number. A greedy international
@@ -47,6 +48,7 @@ def redact_text(text, field=""):
             return "[PHONE]"
         return value
 
+    text = CREDENTIAL.sub("[API_KEY]", text)
     text = PAN.sub("[PAN]", EMAIL.sub("[EMAIL]", text))
     return NUMBER.sub(replace, text)
 

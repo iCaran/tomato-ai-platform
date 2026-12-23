@@ -36,6 +36,8 @@ All three processes use the same [validation handler](tomato/validation.py). It 
 
 Web applies [schema.sql](tomato/schema.sql) at startup. The services use plain SQL through asyncpg.
 
+The shared redactor masks provider key patterns and Bearer credentials before tracing. Web queues only a character count and SHA-256 of the redacted final user text as message metadata. Startup removes the legacy `prompt` field from trace JSON. A Postgres trigger strips it from delayed events, even if an older worker writes them during deployment.
+
 | Store | Relationships and purpose |
 | --- | --- |
 | teams, team_keys | One team owns multiple hashed keys. Policies, limits, spend, token totals and cache counters live on the team. Revoking a key leaves historical usage intact. |

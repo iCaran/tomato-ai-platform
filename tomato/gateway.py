@@ -433,7 +433,7 @@ async def completions(request: Request):
         )
         if not team or (team["is_eval"] and not state.enable_eval_hooks):
             raise HTTPException(401, "Invalid API key")
-        trace.update(team_id=team["id"], route=tracing.preview(route))
+        trace.update(team_id=team["id"], route=tracing.safe_route(route))
         original = await request.json()
         if isinstance(original, dict) and "tomato_prompt" in original:
             await prompts.expand(state.db, original, headers)
@@ -441,9 +441,10 @@ async def completions(request: Request):
             team = {**team, "pin_model": True}
         body = guards.redact(original)
         validate(body)
-        trace.update(streaming=body.get("stream", False),
-                     prompt=tracing.preview(body["messages"][-1].get("content"))
-                     if body["messages"][-1]["role"] == "user" else "")
+        trace["streaming"] = body.get("stream", False)
+        last = body["messages"][-1]
+        if last["role"] == "user" and isinstance(text := last.get("content"), str):
+            trace.update(prompt_length=len(text), prompt_sha256=digest(text).hex())
         # Similar wording across versions must never replay a previous release.
         bypass = (team.get("pin_model") or "x-tomato-prompt-version" in headers or body != original
                   or "no-" in request.headers.get("cache-control", "").lower())

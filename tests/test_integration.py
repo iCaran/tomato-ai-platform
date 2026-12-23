@@ -24,7 +24,12 @@ def test_schema():
             async with pool.acquire() as conn:
                 await conn.execute("CREATE TEMP TABLE teams (id serial PRIMARY KEY)")
                 await conn.execute("CREATE TEMP TABLE team_keys (LIKE public.team_keys INCLUDING ALL)")
+                await conn.execute("""CREATE TEMP TABLE traces (at timestamptz, detail jsonb);
+                    INSERT INTO traces(detail) VALUES ('{"prompt":"old","status":200}')""")
                 await apply_schema(conn, " ")
+                await conn.execute("""INSERT INTO traces(detail) VALUES ('{"prompt":"late","status":200}')""")
+                assert await conn.fetchval("""SELECT count(*) FROM traces
+                    WHERE detail = '{"status":200}'::jsonb""") == 2
                 assert await conn.fetchval("SELECT count(*) FROM teams") == 0
                 test_key = secrets.token_hex(32)
                 await apply_schema(conn, test_key)
