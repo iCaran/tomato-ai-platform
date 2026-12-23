@@ -277,3 +277,10 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Per-key RPM left public team creation unlimited. Added a shared Redis admission check before team and key insertion. Rolling windows avoid boundary bursts and allow up to 200 immediate creations when the daily quota permits. An admitted request consumes a slot even if its database transaction subsequently fails.
 - Added tests for concurrent callers competing for the last slot, expiry in both windows, retry headers and Redis failure. Rejected attempts consume no slot.
 - **What to check yourself** — In a disposable environment, compare the 429 retry interval with the oldest relevant admission. Avoid using up the hosted grader's quota.
+
+## Eval defaults and clamping
+
+- Raised the public defaults to 60 RPM, 100,000 tokens, 1,024 output tokens and ₹50 per UTC day across teams. Requests above 120 RPM, 100,000 tokens, ₹25 per team or 1,024 output tokens are capped. Smaller requested limits still apply. Existing teams keep their budgets.
+- The grader's 20,000-token denial case would fit the new default. It now creates a separate team with that explicit budget and keeps the original request and 429 assertion. Raised the concurrency fixture's remaining funds to fit one larger reservation. Added tests for defaults, over-limit and smaller settings, persisted values and provider output limits.
+- Python 3.12 passed 189 local tests with 18 integration cases deselected. Docker is unavailable locally. Railway provider discovery was already open at the start, so the hooks were disabled during patching. Discovery then returned 404 and web health returned 200.
+- **What to check yourself** — Compare a new team's limits with older teams and monitor daily spend and outstanding holds. Check both hook routes after the grading window.

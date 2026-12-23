@@ -35,7 +35,7 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       ENABLE_EVAL_HOOKS: ${ENABLE_EVAL_HOOKS:-false}
-      EVAL_DAILY_INR: ${EVAL_DAILY_INR:-25}
+      EVAL_DAILY_INR: ${EVAL_DAILY_INR:-50}
       USD_INR: ${USD_INR:-}
       AGENT_API_KEY: ${AGENT_API_KEY:-}
     depends_on:

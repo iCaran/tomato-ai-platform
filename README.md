@@ -138,17 +138,25 @@ The prior 0.95 cutoff alone would accept the changed month. With 0.98, three of 
 
 ### Public eval
 
-**Public eval hooks are enabled on the hosted instance during the competition's automated evaluation.** Anyone can create an eval team. Chat reservations and embedding allowances share one UTC daily spend limit across all public teams (`EVAL_DAILY_INR`, ₹25 by default). Each team gets a ₹5 chat budget by default and can request up to ₹25 within that shared limit.
+**Public eval hooks are normally off.** With `ENABLE_EVAL_HOOKS=true`, anyone can create an eval team. Chat reservations and embedding allowances share one UTC daily spend limit across all public teams (`EVAL_DAILY_INR`, ₹50 by default).
 
-[GET /api/eval/providers](https://web-production-06108bec.up.railway.app/api/eval/providers) lists provider names. POST /api/eval/team returns only api_key. Optional fields are rpm (default 10, maximum 60), budget_inr (default 5, maximum 25) and blocked_topics. Turning the flag off hides both routes and disables issued eval keys.
+[GET /api/eval/providers](https://web-production-06108bec.up.railway.app/api/eval/providers) lists provider names. `POST /api/eval/team` returns only `api_key`. Turning the flag off hides both routes and disables issued eval keys. Existing teams retain their settings if hooks reopen.
+
+| Optional team setting | Default | Maximum |
+| --- | ---: | ---: |
+| `rpm` per key | 60 | 120 |
+| `token_budget` over the team's lifetime | 100,000 | 100,000 |
+| `budget_inr` for chat | ₹5 | ₹25 |
+
+Requests above these limits are clamped. Teams can also supply up to 20 `blocked_topics`.
 
 All callers share a rolling quota of 200 team creations per hour and 1,000 per 24 hours. HTTP 429 names the limiting window and returns `Retry-After` in seconds. Admin team creation is separate.
 
-Eval teams start with 20,000 lifetime tokens. Only single-choice text and local functions are allowed. Output is capped at 512 tokens and encoded requests at 16 KiB. Postgres reserves a conservative prompt estimate plus capped output against both team limits and EVAL_DAILY_INR (₹25 by default across all eval teams per UTC day). Reservations can reject requests near the limit. Successful calls settle at configured standard text prices using provider counts. Missing usage or an interrupted call can leave the full reservation charged. These limits use estimated costs. Actual provider billing can differ.
+Only single-choice text and local functions are allowed. Output defaults to 1,024 tokens. Larger `max_tokens` or `max_completion_tokens` requests are clamped to 1,024. Encoded requests are limited to 16 KiB. Postgres reserves a conservative prompt estimate plus capped output against both team limits and the shared daily ceiling. Reservations can reject requests near the limit. Successful calls settle at configured standard text prices using provider counts. Missing usage or an interrupted call can leave the full reservation charged. These limits use estimated costs. Actual provider billing can differ.
 
 ### Public grader
 
-1. Check `/api/eval/providers` and the remaining daily budget before starting. The grader makes paid calls and creates six persistent eval teams. It never saves their keys.
+1. Check `/api/eval/providers` and the remaining daily budget before starting. The grader makes paid calls and creates seven persistent eval teams, including one with a 20,000-token budget for the denial check. It never saves their keys.
 2. Export `BASE_URL` as the web origin in the shell. Run `python scripts/grade.py` with Python 3.12 and httpx. It uses only that origin, the issued keys and the published read-only demo login. It ignores local credential files. The refund-intent seed and a completed comparison must be available.
 3. Inspect PASS and FAIL lines, trace IDs and the printed manual checklist. Any failed check exits nonzero.
 

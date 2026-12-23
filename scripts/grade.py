@@ -266,6 +266,7 @@ async def grade(http):
     with check("Contract custom teams") as out:
         await team("main", rpm=60)
         await team("tiny", budget_inr=0.000001)
+        await team("tokens", token_budget=20_000)
         await team("burst", rpm=2)
         await team("policy", blocked_topics=["sports betting"])
         await team("load", rpm=60)
@@ -310,8 +311,8 @@ async def grade(http):
             denied(r, 429, "budget_inr")
             out.append(evidence(r))
         with check("M3 token_budget") as out:
-            # Fits the 16 KiB public request limit but exceeds the 20k reservation.
-            r = await chat("hello " * 1800, owner="default")
+            # Fits the 16 KiB request limit but exceeds this team's explicit budget.
+            r = await chat("hello " * 1800, owner="tokens")
             denied(r, 429, "token_budget")
             out.append(evidence(r))
         with check("M3 rpm=2 burst") as out:

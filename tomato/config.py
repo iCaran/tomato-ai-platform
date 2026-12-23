@@ -53,5 +53,8 @@ PRIVATE_FIELDS = {
     "gemini": {"google", "extra_content", "extra_body", "thought_signature"},
 }
 
-EVAL_MAX_TOKENS = 512
-EVAL_DAILY_INR = "25"
+EVAL_MAX_TOKENS = 1_024
+EVAL_DAILY_INR = "50"
+EVAL_MAX_RPM = 120
+EVAL_TOKEN_BUDGET = 100_000
+EVAL_MAX_INR = 25

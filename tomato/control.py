@@ -1,15 +1,15 @@
 import hashlib
 import secrets
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from . import limits
-from .config import ENDPOINTS
+from .config import ENDPOINTS, EVAL_MAX_INR, EVAL_MAX_RPM, EVAL_TOKEN_BUDGET
 
 router = APIRouter()
 COLUMNS = """id, name, policy, route_policies, token_budget, budget_inr, rpm, blocked_topics,
@@ -38,9 +38,22 @@ class Team(Settings):
 
 class EvalOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    rpm: int = Field(10, ge=1, le=60)
-    budget_inr: Decimal = Field(Decimal(5), ge=0, le=25, decimal_places=6)
+    rpm: int = Field(60, ge=1)
+    token_budget: int = Field(EVAL_TOKEN_BUDGET, ge=0)
+    budget_inr: Decimal = Field(Decimal(5), ge=0, decimal_places=6)
     blocked_topics: list[Name] = Field(default_factory=list, max_length=20)
+
+    @field_validator("rpm", "token_budget", "budget_inr", mode="before")
+    @classmethod
+    def clamp(cls, value, info):
+        # Cap before precision checks, including numeric strings from API clients.
+        maximum = {"rpm": EVAL_MAX_RPM, "token_budget": EVAL_TOKEN_BUDGET,
+                   "budget_inr": EVAL_MAX_INR}[info.field_name]
+        try:
+            number = Decimal(str(value))
+        except InvalidOperation:
+            return value
+        return maximum if number.is_finite() and number > maximum else value
 
 
 def bearer(request):
@@ -170,7 +183,7 @@ async def providers():
 
 @public.post("/team")
 async def eval_team(request: Request, options: EvalOptions = EvalOptions()):
-    team = Team(name=f"eval-{uuid4()}", token_budget=20_000, **options.model_dump())
+    team = Team(name=f"eval-{uuid4()}", **options.model_dump())
     await limits.check_team_creation(request.app.state.redis, team.name)
     result = await create(request.app.state.db, team, True)
     return {"api_key": result["api_key"]}

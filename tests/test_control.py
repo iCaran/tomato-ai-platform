@@ -27,7 +27,7 @@ def client(monkeypatch):
     monkeypatch.setenv("ADMIN_TOKEN", "test-admin")
     monkeypatch.setenv("ENABLE_EVAL_HOOKS", "true")
     monkeypatch.setenv("USD_INR", "100")
-    monkeypatch.setenv("EVAL_DAILY_INR", "25")
+    monkeypatch.delenv("EVAL_DAILY_INR", raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "fake")
     monkeypatch.setenv("GROQ_API_KEY", "fake")
 
@@ -37,7 +37,7 @@ def client(monkeypatch):
             return httpx.Response(503)
         usage = {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}
         if body.get("stream"):
-            assert body["max_tokens"] == 512
+            assert body["max_tokens"] == 1024
             chunk = {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": usage}
             return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
         decision = body["messages"][0]["role"] == "system"
@@ -80,7 +80,15 @@ def test_team_keys_and_settings(client):
 
 def test_eval_limits(client):
     assert client.get("/api/eval/providers").json() == {"providers": ["gemini", "groq"]}
-    assert client.post(EVAL, json={"rpm": 1000}).status_code == 422
+    assert app.state.eval_daily_inr == "50"
+    for options, expected in [(None, (60, 100_000, 5)),
+                              (dict(rpm=1000, token_budget=500_000, budget_inr=100), (120, 100_000, 25))]:
+        response = client.post(EVAL, json=options)
+        assert response.status_code == 200
+        row = client.portal.call(app.state.db.fetchrow, """SELECT rpm, token_budget, budget_inr
+            FROM teams WHERE is_eval ORDER BY id DESC LIMIT 1""")
+        assert tuple(row) == expected
+    assert client.post(EVAL, json={"rpm": 0}).status_code == 422
     blocked = client.post(EVAL, json={"blocked_topics": ["test"]}).json()
     denied = client.post(CHAT, headers=auth(blocked["api_key"]), json=BODY)
     assert denied.status_code == 400 and denied.json()["error"]["code"] == "blocked_topic"
@@ -177,7 +185,7 @@ def test_eval_concurrency(client, monkeypatch):
     app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(no_usage))
     spent = client.portal.call(app.state.db.fetchval, """
         SELECT coalesce(sum(spent_inr),0) FROM eval_spend WHERE day=(now() AT TIME ZONE 'UTC')::date""")
-    monkeypatch.setattr(app.state, "eval_daily_inr", str(spent + Decimal("0.20")))
+    monkeypatch.setattr(app.state, "eval_daily_inr", str(spent + Decimal("0.35")))
     with ThreadPoolExecutor(2) as pool:
         results = list(pool.map(lambda h: client.post(CHAT, json=BODY, headers=h), headers))
     assert sorted(r.status_code for r in results) == [200, 429]
@@ -220,7 +228,7 @@ def test_team_usage(client):
     url = f"{ADMIN}/{team['id']}"
     for i, stream in enumerate([False, True], 1):
         r = client.post(CHAT, headers=auth(team["api_key"]), json={
-            **BODY, "stream": stream, "max_tokens": 512, "stream_options": {"include_usage": True}})
+            **BODY, "stream": stream, "max_tokens": 1024, "stream_options": {"include_usage": True}})
         usage = (json.loads(r.text.splitlines()[2][6:]) if stream else r.json())["usage"]
         path = url + "/usage/" + r.headers["x-tomato-trace-id"]
         assert client.get(path).status_code == 401

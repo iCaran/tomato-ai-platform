@@ -193,13 +193,26 @@ def test_eval_bounds_and_prices():
     for extra in ({}, {"max_tokens": 5000}, {"max_completion_tokens": 5000, "max_tokens": 10}):
         body = {**BODY, **extra}
         limits.bound(body)
-        assert body["max_tokens"] == 512 and "max_completion_tokens" not in body
+        assert body["max_tokens"] == 1024 and "max_completion_tokens" not in body
+    assert limits.bound({**BODY, "max_completion_tokens": 128})[1] == 128
+    assert config.EVAL_DAILY_INR == "50"
     for extra in ({"n": 2}, {"max_tokens": -1}, {"tools": [{"type": "browser_search"}]},
                   {"service_tier": "priority"}, {"messages": [{"content": []}]}):
         with pytest.raises(HTTPException):
             limits.bound({**BODY, **extra})
     assert config.prices(config.FLASH, datetime(2026, 12, 31))[1] == Decimal("3.75")
     assert config.prices(config.FLASH, datetime(2027, 1, 1))[1] == Decimal("7.50")
+
+
+@pytest.mark.parametrize("options,expected", [
+    ({}, (60, 100_000, 5)),
+    (dict(rpm=120, token_budget=100_000, budget_inr=25), (120, 100_000, 25)),
+    (dict(rpm=999, token_budget=10**30, budget_inr="25.0000001"), (120, 100_000, 25)),
+    (dict(rpm="2", token_budget=20_000, budget_inr="0.000001"), (2, 20_000, Decimal("0.000001"))),
+])
+def test_eval_settings(options, expected):
+    team = control.EvalOptions(**options)
+    assert (team.rpm, team.token_budget, team.budget_inr) == expected
 
 
 def ok():
