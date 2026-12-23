@@ -42,7 +42,7 @@ def client(monkeypatch):
             return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
         decision = body["messages"][0]["role"] == "system"
         if decision:
-            assert body["model"] == SMALL
+            assert body["model"] == LITE
         answer = "ALLOW" if decision else "ok"
         return httpx.Response(200, json={"choices": [{"message": {"content": answer}}], "usage": usage})
 
@@ -55,6 +55,7 @@ def test_team_keys_and_settings(client):
     admin = auth("test-admin")
     name = secrets.token_hex(12)
     team = client.post(ADMIN, headers=admin, json={"name": name}).json()
+    assert team["policy"] == "gemini_first"
     assert team["cache_threshold"] == 0.95
     assert client.post(ADMIN, headers=admin, json={"name": name}).status_code == 409
     url = f"{ADMIN}/{team['id']}"
@@ -86,9 +87,9 @@ def test_eval_limits(client):
                               (dict(rpm=1000, token_budget=500_000, budget_inr=100), (120, 100_000, 25))]:
         response = client.post(EVAL, json=options)
         assert response.status_code == 200
-        row = client.portal.call(app.state.db.fetchrow, """SELECT rpm, token_budget, budget_inr, cache_threshold
+        row = client.portal.call(app.state.db.fetchrow, """SELECT rpm, token_budget, budget_inr, cache_threshold, policy
             FROM teams WHERE is_eval ORDER BY id DESC LIMIT 1""")
-        assert tuple(row) == (*expected, 0.95)
+        assert tuple(row) == (*expected, 0.95, "gemini_first")
     assert client.post(EVAL, json={"rpm": 0}).status_code == 422
     blocked = client.post(EVAL, json={"blocked_topics": ["test"]}).json()
     denied = client.post(CHAT, headers=auth(blocked["api_key"]), json=BODY)
@@ -103,8 +104,8 @@ def test_eval_limits(client):
     assert client.post(CHAT, headers=auth(empty["api_key"]), json=BODY).status_code == 429
     row = client.portal.call(app.state.db.fetchrow, """SELECT spent_inr, used_tokens, blocked_topics
                        FROM teams WHERE is_eval AND rpm=1 ORDER BY id DESC LIMIT 1""")
-    # One RPM slot covers both the Groq classifier and the Gemini completion.
-    assert tuple(row) == (Decimal("0.00333"), 40, ["sports"])
+    # One RPM slot covers both the Gemini classifier and the Gemini completion.
+    assert tuple(row) == (Decimal("0.00560"), 40, ["sports"])
 
 
 @pytest.mark.parametrize("maximum,age,period", [(200, 0, "hour"), (1000, 7200, "day")])
@@ -145,7 +146,7 @@ def test_team_route_settings(client):
 
     assert model(team, "refund", "unknown") == FLASH
     assert model(team, "refund", LITE) == LITE
-    assert model(other, "refund") == model(team, "elsewhere") == SMALL
+    assert model(other, "refund") == model(team, "elsewhere") == LITE
     for invalid in ({"a": "bad"}, {" ": "fastest"}):
         assert client.patch(url, headers=admin, json={"route_policies": invalid}).status_code == 422
     settings = {"policy": "best_quality", "route_policies": {CHAT: "cheapest"}}

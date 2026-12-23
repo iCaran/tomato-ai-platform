@@ -314,12 +314,12 @@ async def grade(http, *, cache_only=False):
 
     if "main" in keys and not cache_only:
         for model in ("auto", "unknown-model"):
-            with check(f"M2 {model} default cheapest") as out:
+            with check(f"M2 {model} default gemini_first") as out:
                 r = await chat(model=model)
                 msg = completion(r)
                 out.append(evidence(r))
                 require("OK" in msg["content"].upper(), "expected OK")
-                out.append(check_primary(r, SMALL))
+                out.append(check_primary(r, LITE))
 
         for provider in providers:
             primary = PRIMARY[provider]

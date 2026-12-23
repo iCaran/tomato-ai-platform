@@ -65,8 +65,10 @@ def latency(samples):
 
 def rank(state, requested, policy):
     models = sorted(MODELS, key=lambda m: sum(prices(m)))
-    if policy == "fastest":
-        models.sort(key=lambda m: latency(state.latencies[m]))
+    if policy == "gemini_first":
+        models.sort(key=lambda m: MODELS[m][0] != "gemini")
+    elif policy == "fastest":
+        models.sort(key=lambda m: (MODELS[m][0] != "groq", latency(state.latencies[m])))
     elif policy == "best_quality":
         models = list(QUALITY_ORDER)
     if requested in MODELS:

@@ -10,7 +10,7 @@ ALTER TABLE teams
     ADD COLUMN IF NOT EXISTS name text UNIQUE,
     ADD COLUMN IF NOT EXISTS api_key_hash bytea UNIQUE,
     ADD COLUMN IF NOT EXISTS budget_inr numeric CHECK (budget_inr >= 0),
-    ADD COLUMN IF NOT EXISTS policy text NOT NULL DEFAULT 'cheapest',
+    ADD COLUMN IF NOT EXISTS policy text NOT NULL DEFAULT 'gemini_first',
     ADD COLUMN IF NOT EXISTS route_policies jsonb NOT NULL DEFAULT '{}',
     ADD COLUMN IF NOT EXISTS token_budget bigint NOT NULL DEFAULT 1000000,
     ADD COLUMN IF NOT EXISTS rpm integer NOT NULL DEFAULT 60,
@@ -23,6 +23,7 @@ ALTER TABLE teams
     ADD COLUMN IF NOT EXISTS spent_inr numeric NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS used_tokens bigint NOT NULL DEFAULT 0;
 
+ALTER TABLE teams ALTER COLUMN policy SET DEFAULT 'gemini_first';
 ALTER TABLE teams ALTER COLUMN cache_threshold SET DEFAULT 0.95;
 
 CREATE TABLE IF NOT EXISTS chat_cache (

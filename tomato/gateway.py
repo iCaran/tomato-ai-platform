@@ -242,7 +242,7 @@ async def dispatch(state, body, team, headers, chaos, route="", bypass=False, tr
     topics = team.get("blocked_topics")
     if topics:
         query = guards.classifier(body["messages"], topics)
-        async with aclosing(route_chat(state, query, {**team, "policy": "cheapest"}, headers.copy(), chaos)) as source:
+        async with aclosing(route_chat(state, query, team, headers.copy(), chaos)) as source:
             decision = (await anext(source))["choices"][0]["message"].get("content")
         verdict = str(decision).strip().upper()
         if verdict == "BLOCK":
@@ -343,6 +343,7 @@ async def route_chat(state, body, team, headers, chaos):
         include_usage = prepare(payload, provider)
         headers.update({"x-tomato-model": model, "x-tomato-provider": provider,
                         "x-tomato-fallback": str(attempted or provider != primary).lower()})
+        last_resort = attempted or not state.gemini_api_key
         attempted = True
         # Claim before the next await. A half-open probe gets one wire attempt.
         probing = routing.status(breaker) != "closed"
@@ -353,19 +354,12 @@ async def route_chat(state, body, team, headers, chaos):
         try:
             attempts = 1 if probing else 3
             for retry in range(attempts):
-                if retry:
+                if retry and payload["model"] == model:
                     if team.get("pin_model") and failure.status_code == 429:
                         # Keep throttled attempts inside the original trace and ledger.
                         await asyncio.sleep(10 * retry)
                     else:
                         await backoff(retry - 1)
-                        # Groq's two model quotas can run out independently. Keep
-                        # the same attempt ceiling and reserve at the new price.
-                        if retry == 2 and failure.status_code == 429 and provider == "groq":
-                            payload["model"] = LARGE if model == SMALL else SMALL
-                            headers.update({"x-tomato-throttled-model": model,
-                                            "x-tomato-model": payload["model"],
-                                            "x-tomato-fallback": "true"})
                 try:
                     source = attempt(state, payload, provider, key, inject, include_usage, team, headers)
                     async with aclosing(source):
@@ -379,7 +373,18 @@ async def route_chat(state, body, team, headers, chaos):
                     break
                 except Retryable as exc:
                     failure = exc
-                    if sent or retry + 1 == attempts:
+                    if sent or retry + 1 == attempts or payload["model"] != model:
+                        success = False
+                        break
+                    if provider == "groq" and exc.status_code == 429:
+                        # Prefer Gemini immediately. If it already failed, the other
+                        # Groq model has an independent quota and gets one shot.
+                        if last_resort and not team.get("pin_model"):
+                            payload["model"] = LARGE if model == SMALL else SMALL
+                            headers.update({"x-tomato-throttled-model": model,
+                                            "x-tomato-model": payload["model"],
+                                            "x-tomato-fallback": "true"})
+                            continue
                         success = False
                         break
         except Rejected as exc:

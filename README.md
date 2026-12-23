@@ -27,7 +27,7 @@ The [five consecutive hosted runs](docs/LIVE_GRADE.md) of [grade.py](scripts/gra
 | --- | --- | --- |
 | Contract and team keys | Working | Health, provider list, team creation and bearer rejection passed during grading. |
 | M1 Chat, streams and tools | Partial | Both forced failovers passed 5/5. Gemini recovery passed 3/5 after real throttling. One separate Gemini stream was interrupted. |
-| M2 Routing and recovery | Working | Default cheapest routing and both forced failovers passed. Other policies and real breaker recovery need separate checks. |
+| M2 Routing and recovery | Working | Tests cover Gemini-first routing and both forced failovers. Live breaker recovery needs a separate check. |
 | M3 Limits | Working | INR, token and RPM checks passed. |
 | M4 Semantic cache | Working | [Focused rerun](docs/BUILD_LOG.md#live-cache-grade) passed exact and semantic replay, isolation, changed facts and changed intent. The five older semantic checks failed when entries lacked vectors. |
 | M5 Guardrails | Partial | Both repair checks passed 4/5. Topic, PII, JSON Schema and impossible-schema checks passed 5/5. |
@@ -46,7 +46,7 @@ Codex wrote the application code, tests, deployment configuration and documentat
 | What Codex got wrong | How it was caught and what changed |
 | --- | --- |
 | The JSON repair path reused the cache key variable for a provider credential. | A live replay missed after successful repair. Two regression tests reproduced the bug. Separate variables now preserve both caching and no-store behavior. |
-| Failover kept retrying a throttled Groq model. | Forced Gemini failure ended in a 429. The last unpinned Groq attempt can now switch models and reserve at the new price. |
+| Failover kept retrying a throttled Groq model. | Forced Gemini failure ended in a 429. After Gemini fails, a Groq 429 can immediately switch models and reserve at the new price. |
 | The refund limit relied on the peer address alone. | An eleventh live turn succeeded. A second limit now follows the visitor cookie. A repeat burst produced ten successes and one 429. |
 | The grader treated a reservation like a token mismatch. | A trace showed 1,427 aggregate tokens and 51 answer tokens. The grader now reports holds separately and still fails unresolved holds on successful requests. |
 
@@ -80,15 +80,18 @@ With Python 3.12, install `python -m pip install -r requirements-dev.txt` and ru
 
 ### Routing and recovery
 
-Unknown names including `auto` use the team's policy. For example, PATCH a team with `{"policy":"cheapest","route_policies":{"review":"best_quality","quick":"fastest"}}` and send `X-Tomato-Route: review`. The default route is `/v1/chat/completions`. A PATCH containing route_policies replaces the map. Use `{}` for the map to clear it. Known models get first preference unless their circuit is open or a probe is in progress. An explicit model without a configured provider key returns 503 on a cache miss. The policy still selects the other provider's model on fallback.
+New admin and eval teams default to `gemini_first`. Existing teams keep their saved policy. Unknown names including `auto` use the team's policy. For example, PATCH a team with `{"policy":"cheapest","route_policies":{"review":"best_quality","quick":"fastest"}}` and send `X-Tomato-Route: review`. The default route is `/v1/chat/completions`. A PATCH containing route_policies replaces the map. Use `{}` for the map to clear it. Known models get first preference unless their circuit is open or a probe is in progress. An explicit model without a configured provider key returns 503 on a cache miss. The policy still selects the other provider's model on fallback.
 
 | Policy | How the gateway ranks models |
 | --- | --- |
-| cheapest | Sum of the standard text input and output rates, weighted equally |
-| fastest | Lowest mean duration of the last 20 successful attempts per model within five minutes, through stream completion. Measured models rank first. Price breaks ties and determines cold starts. |
-| best_quality | Configured preference for Flash, GPT-OSS 120B, Flash-Lite, then GPT-OSS 20B |
+| gemini_first (default) | Gemini Flash-Lite first, then Groq GPT-OSS 20B |
+| cheapest | Groq GPT-OSS 20B first, then Gemini Flash-Lite, by the sum of input and output prices |
+| fastest | Groq first, then Gemini. Within each provider, use the lowest mean duration of the last 20 successful attempts per model within five minutes, through stream completion. Measured models rank first. Price breaks ties and determines cold starts. |
+| best_quality | Gemini Flash first, then Groq GPT-OSS 120B, by configured preference |
 
-Each provider gets up to three attempts for 429, 5xx or transport failures. Ordinary retry delays start at 50 and 100 ms plus up to 50% jitter. If the second Groq attempt returns 429, the final attempt uses its other configured model at that model's price. The response flags fallback and names the throttled model in `X-Tomato-Throttled-Model`. Pinned evaluations stay on the requested model. For a 429 they wait 10 then 20 seconds, unless a numeric `Retry-After` exceeds 60 seconds, which stops retries. After three routing failures counted against a provider within 60 seconds its circuit opens. Open providers go last and can still serve as a last resort. After 30 seconds one request can probe with a single attempt. Success closes the circuit and failure restarts the cooldown. Breakers and timings are local to the web process and reset on restart.
+A Groq 429 skips backoff and goes straight to Gemini. If Gemini already failed or lacks a key, an unpinned request can try the other Groq model once within the attempt limit. `X-Tomato-Throttled-Model` identifies the original model on that switch. Pinned evaluations never switch models and return a Groq 429 immediately.
+
+Each provider gets up to three attempts for 5xx or transport failures. Gemini also retries 429s. Ordinary retry delays start at 50 and 100 ms plus up to 50% jitter. Pinned Gemini evaluations wait 10 then 20 seconds for 429s unless a numeric `Retry-After` exceeds 60 seconds, which stops retries. After three routing failures counted against a provider within 60 seconds its circuit opens. Open providers go last and can still serve as a last resort. After 30 seconds one request can probe with a single attempt. Success closes the circuit and failure restarts the cooldown. Breakers and timings are local to the web process and reset on restart.
 
 The gateway waits for a usable stream event before sending headers. Later failures yield a sanitized SSE error followed by `[DONE]`. Inspect `X-Tomato-Provider`, `X-Tomato-Model` and `X-Tomato-Fallback` for the selected route. Send `X-Tomato-Chaos: fail-provider=gemini` or `fail-provider=groq` to simulate a 503 on each attempt for that provider without calling it or affecting its breaker. The RPM limit counts each request reaching dispatch once per key. Each real attempt needs its own budget reservation.
 
@@ -107,7 +110,7 @@ Pass `Authorization: Bearer <ADMIN_TOKEN>` to all routes below. Missing server c
 | GET or POST /api/admin/teams/{id}/keys | List IDs and timestamps or issue a new key |
 | DELETE /api/admin/teams/{id}/keys/{key_id} | Revoke a key, including the initial key |
 
-Settings are policy (cheapest, fastest or best_quality), route_policies, token_budget, budget_inr, rpm, blocked_topics, cache_threshold (0–1) and cache_ttl (seconds).
+Settings are policy (gemini_first, cheapest, fastest or best_quality), route_policies, token_budget, budget_inr, rpm, blocked_topics, cache_threshold (0–1) and cache_ttl (seconds).
 
 ### M4 cache
 
@@ -210,7 +213,7 @@ The gateway tries to queue one event when each chat handler exits. A full queue,
 
 The gateway applies pattern-based redaction to chat input before policy checks and provider attempts, including nested JSON strings and tool history. It masks `sk-`, `AIza`, `gsk_` keys and Bearer credentials. Use explicit order IDs (`ORD-`, `order_id`) and amount labels or currencies for long business numbers. Unlabelled digit strings can be ambiguous. The usage ledger stores metadata only. Web startup removes legacy message previews from traces. Redaction can miss sensitive values. Use synthetic data for the demo.
 
-Teams with blocked topics get a case-insensitive keyword check and then a cheapest-route classifier on misses. An inconclusive classifier stops the request. A match returns HTTP 400 with `error.code=blocked_topic`.
+Teams with blocked topics get a case-insensitive keyword check and then a classifier using the effective route policy on misses. An inconclusive classifier stops the request. A match returns HTTP 400 with `error.code=blocked_topic`.
 
 For `response_format.type=json_schema`, the gateway prompts with the schema and validates locally against Draft 2020-12. Use local references. Structured streams wait for a complete answer and emit one validated content chunk plus optional usage. Invalid output gets one repair on the same model, then HTTP 502 if still invalid. All paid calls share one trace and one RPM admission. Client usage describes the final answer, while the admin ledger includes auxiliary calls.
 

@@ -100,8 +100,8 @@ def routing_checks(http, admin, team, client):
     for policy, route, expected in [("cheapest", "", SMALL), ("best_quality", "review", FLASH),
                                     ("fastest", "quick", None)]:
         if policy == "fastest":
-            measured = {m: ms for v in snapshot().values() for m, ms in v["mean_latency_ms"].items()}
-            check(len(measured) >= 2, "Missing latency samples")
+            measured = snapshot()["groq"]["mean_latency_ms"]
+            check(measured, "Missing Groq latency samples")
             expected = min(measured, key=measured.get)
         chosen = reply("auto", expected, {"X-Tomato-Route": route} if route else {})
         print(f"auto {policy} -> {chosen}")

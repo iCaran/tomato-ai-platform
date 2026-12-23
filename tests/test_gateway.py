@@ -240,20 +240,56 @@ def test_ranking_and_recency(setup, monkeypatch):
     team["policy"] = "best_quality"
     assert routed("anything") == config.FLASH
     team["policy"] = "fastest"
-    assert routed("auto") == config.FLASH
+    assert routed("auto") == config.SMALL
     for name in config.MODELS:
         assert routed(name) == name
     assert routed("auto") == config.LARGE
-    durations[config.LARGE] = 10
+    durations[config.LARGE] = 16
     routed(config.LARGE)
-    assert routed("auto") == config.FLASH
+    assert routed("auto") == config.SMALL
     now += routing.LATENCY_WINDOW
     assert routed("auto") == config.SMALL
 
 
 @pytest.mark.parametrize("model", [config.SMALL, config.LARGE])
-@pytest.mark.parametrize("chaos", [False, True])
-def test_throttled_groq_model_uses_remaining_attempt(setup, model, chaos):
+def test_groq_429_immediately_switches_or_returns_pinned(setup, model):
+    client, state = setup
+    calls = []
+
+    def provider(request):
+        calls.append(json.loads(request.content)["model"])
+        return ok() if calls[-1] == config.LITE else httpx.Response(429)
+
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
+    body = {**BODY, "model": model}
+    result = client.post(CHAT, json=body)
+    assert result.status_code == 200 and calls == [model, config.LITE]
+    assert result.headers["x-tomato-fallback"] == "true"
+    calls.clear()
+    result = client.post(CHAT, json=body, headers={"x-tomato-pin-model": "true"})
+    assert result.status_code == 429 and calls == [model]
+    gateway.backoff.assert_not_awaited()
+
+
+@pytest.mark.parametrize("policy,chaos,expected", [
+    ("gemini_first", "", config.LITE),
+    ("gemini_first", "gemini", config.SMALL),
+    ("fastest", "groq", config.LITE),
+    ("cheapest", "groq", config.LITE),
+])
+def test_auto_policy_chaos(setup, policy, chaos, expected):
+    client, state = setup
+    assert control.Team(name="new").policy == "gemini_first"
+    state.db.fetchrow.return_value["policy"] = policy
+    calls = mock_replies(state, "ok")
+    headers = {"X-Tomato-Chaos": f"fail-provider={chaos}"} if chaos else {}
+    result = client.post(CHAT, json={**BODY, "model": "auto"}, headers=headers)
+    assert result.status_code == 200 and [c["model"] for c in calls] == [expected]
+    assert result.headers["x-tomato-fallback"] == str(bool(chaos)).lower()
+
+
+@pytest.mark.parametrize("model", [config.SMALL, config.LARGE])
+def test_throttled_groq_model_after_gemini_failure(setup, model):
     client, state = setup
     other = config.LARGE if model == config.SMALL else config.SMALL
     calls = []
@@ -263,11 +299,10 @@ def test_throttled_groq_model_uses_remaining_attempt(setup, model, chaos):
         return ok() if calls[-1] == other else httpx.Response(429)
 
     state.http = httpx.AsyncClient(transport=httpx.MockTransport(provider))
-    headers = {"X-Tomato-Chaos": "fail-provider=gemini"} if chaos else {}
-    if chaos:
-        state.db.fetchrow.return_value["policy"] = "cheapest" if model == config.SMALL else "best_quality"
-    result = client.post(CHAT, json={**BODY, "model": config.LITE if chaos else model}, headers=headers)
-    assert result.status_code == 200 and calls == [model, model, other]
+    headers = {"X-Tomato-Chaos": "fail-provider=gemini"}
+    state.db.fetchrow.return_value["policy"] = "gemini_first" if model == config.SMALL else "best_quality"
+    result = client.post(CHAT, json=BODY, headers=headers)
+    assert result.status_code == 200 and calls == [model, other]
     assert result.headers["x-tomato-throttled-model"] == model
     assert result.headers["x-tomato-model"] == other
     assert result.headers["x-tomato-provider"] == "groq"

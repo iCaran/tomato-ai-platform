@@ -17,12 +17,12 @@ COLUMNS = """id, name, policy, route_policies, token_budget, budget_inr, rpm, bl
              cache_hits, cache_lookups,
              COALESCE(cache_hits::float / NULLIF(cache_lookups, 0), 0) AS cache_hit_rate"""
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-Policy = Literal["cheapest", "fastest", "best_quality"]
+Policy = Literal["gemini_first", "cheapest", "fastest", "best_quality"]
 
 
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    policy: Policy = "cheapest"
+    policy: Policy = "gemini_first"
     route_policies: dict[Name, Policy] = Field(default_factory=dict, max_length=100)
     token_budget: int = Field(1_000_000, ge=0, lt=2**63)
     budget_inr: Decimal = Field(Decimal(100), ge=0, max_digits=18, decimal_places=6)

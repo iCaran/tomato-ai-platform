@@ -361,3 +361,10 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - The earlier missing-vector failure did not recur. Exact and semantic replay returned zero tokens. A different team and a changed order fact both missed. Row 11 hit (trace `949a2770-3afc-44a5-8887-18e510018ed7`). Row 58 missed as intended (trace `8a843b7c-d6ee-42ed-b211-c108df433f26`). The repaired JSON replay hit. All 50 concurrent cached streams matched with zero usage and a server p95 of 515.14 ms. This was a cache-only run.
 - Disabled hooks after the grader exited. Once web redeployed, health returned 200, provider discovery returned 404 and the team POST returned 404. Used an invalid RPM on the POST to avoid creating an extra team during deployment.
 - **What to check yourself** — Compare the two trace IDs with the benchmark decisions. Review cached latency under repeated load before drawing conclusions from one burst.
+
+## Preserve Groq quota on automatic routes
+
+- New teams, including eval teams, start on gemini_first. Existing choices stay intact. The topic classifier used to force cheapest, so it now follows the route policy too. Fastest compares models within each provider to keep Groq first for teams that opt in.
+- Groq 429s now skip waits and same-model retries. If Gemini already failed, a second Groq model can still help because quotas are separate. Pinned calls return the error. Updated the grader, smoke checks and both routing guides.
+- The first timing test still had a faster 120B mean after the simulated slowdown. Increased that sample to exercise the crossover. Python 3.12 passed 248 local tests including mocked chaos in both directions. The 19 integration tests require Postgres and Redis and were excluded locally.
+- **What to check yourself** — Review older teams saved as cheapest. Compare the provider and fallback headers on auto requests with and without forced Gemini failure.
