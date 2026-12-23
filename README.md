@@ -29,13 +29,13 @@ The [five consecutive hosted runs](docs/LIVE_GRADE.md) of [grade.py](scripts/gra
 | M1 Chat, streams and tools | Partial | Both forced failovers passed 5/5. Gemini recovery passed 3/5 after real throttling. One separate Gemini stream was interrupted. |
 | M2 Routing and recovery | Working | Default cheapest routing and both forced failovers passed. Other policies and real breaker recovery need separate checks. |
 | M3 Limits | Working | INR, token and RPM checks passed. |
-| M4 Semantic cache | Partial | Exact hits passed 5/5. Semantic hits failed 5/5 because the cold entries lacked vectors. A separate hosted embedding probe returned 403 twice. |
+| M4 Semantic cache | Working | [Focused rerun](docs/BUILD_LOG.md#live-cache-grade) passed exact and semantic replay, isolation, changed facts and changed intent. The five older semantic checks failed when entries lacked vectors. |
 | M5 Guardrails | Partial | Both repair checks passed 4/5. Topic, PII, JSON Schema and impossible-schema checks passed 5/5. |
 | M6 Prompts and evaluations | Working | Live variables, missing-variable rejection and published comparison passed. Promotion is a manual check. |
 | M7 Traces and dashboard | Partial | Dashboard passed 5/5. Trace checks passed 3/5. Three new holds and the earlier hold for `647d94e1-c9ec-45d8-9404-ad2641206836` need billing review. |
 | M8 Refund desk | Working | Separate live tests covered duplicate refunds, review, rejection and trace links. |
 | G1 Admin UI | Partial | Admins can inspect traces and promote prompts. Team and key management use the API. |
-| G2 Concurrent streams | Partial | Ten uncached requests passed 5/5. The 50 cached streams passed 3/5, with two failed warm-ups. Uncached p95 excluding provider time is unmeasured. |
+| G2 Concurrent streams | Partial | Ten uncached requests passed 5/5. The cached burst passed 3/5 and again in the focused rerun. Uncached p95 excluding provider time is unmeasured. |
 | Bonus Hindi PII | Partial | The grader's mixed-script example passed. Dedicated Hindi handling was not built. |
 | Bonus MCP server | Not built | No MCP endpoint. |
 
@@ -163,6 +163,8 @@ For a focused run use `python scripts/grade.py --cache-only` with the same origi
 The ten-request burst mixes uncached streams and ordinary completions. A separate burst replays 50 concurrent streams on a warmed key and reports nearest-rank p95 when the trace check passes with 50 cached load traces. This measures the cached path only. Measuring live provider overhead requires separate timing inside the gateway.
 
 ### Hosted concurrency results
+
+The [focused cache grade](docs/BUILD_LOG.md#live-cache-grade) on `b7addc5` passed 15/15 checks. All 50 concurrent cached streams returned identical text with zero usage. Server p95 was **515.14 ms** across those 50 traces. This run did not measure uncached requests under load.
 
 On `03d01f1`, all five ten-request bursts returned matching answers. In the three runs that reached the 50-stream burst, all replays matched with zero usage. Server p95 was 7,719.83 ms, 595.44 ms and 271.83 ms. The other two runs stopped at a Groq warm-up that reached 512 output tokens. [Timing and failure details](docs/LIVE_GRADE.md)
 
