@@ -347,3 +347,10 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Railway web and the local machine each made one `gemini-3.5-flash-lite` chat call and one `gemini-embedding-2` call. All four returned HTTP 200 with no error status or message. Both chats returned text and both vectors had 768 dimensions. Neither embedding returned 403, so the conditional `gemini-embedding-001` probe was skipped.
 - Removed the temporary route and tests after the check. No provider settings, routing or cache changes remain. One chat call per environment cannot measure the current RPM limit or establish the cause of the earlier failures.
 - **What to check yourself** — Review the project's active tier and chat RPM limit in Google AI Studio before another load test.
+
+## Completed Gemini cache comparison
+
+- Resumed with four saved vectors and obtained 107 more for all 111 distinct texts. Recomputed [all 60 cosines](CACHE_SCORES.md), including the 51 missing pairs. The original B got 29 correct but confused return and exchange at 0.973119. The other three unresolved changes fell below 0.95.
+- Added ordered content to B’s five fact sets. Limited question framing and regular plural normalization let ordinary variations through while rejecting changed actions and objects. Kept one digest so lookup needs no extra text storage. A scored 6 correct and zero wrong. Revised B scored 9 correct and zero wrong, so new admin and eval teams now start at 0.95. Existing thresholds, exact lookup and bypass rules are unchanged. The sample is small and was used to refine the rule.
+- Added a cache-only grader mode to run the original cache checks, trace validation and two probes for rows 11 and 58 without unrelated paid tests. Python 3.12 passed 244 local tests with 19 integration tests deselected. Docker was unavailable locally.
+- **What to check yourself** — Review the 21 missed paraphrases and try independent examples, especially names, abbreviations and words ending in s. Compare existing and new team thresholds.

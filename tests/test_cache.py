@@ -12,7 +12,7 @@ from scripts.cache_pairs import NEAR_MISSES, PARAPHRASES
 from scripts.cache_scores import cases, decisions, fact_sets
 from tomato import cache, config, gateway, guards, limits, routing, web
 
-TEAM = dict(id=1, policy="cheapest", cache_ttl=60, cache_threshold=0.98, is_eval=False)
+TEAM = dict(id=1, policy="cheapest", cache_ttl=60, cache_threshold=0.95, is_eval=False)
 CHAT = "/v1/chat/completions"
 
 
@@ -42,7 +42,9 @@ def test_comparison_sample():
         for text in (a, b):
             assert guards.redact(text) == text
             assert cache.partition(TEAM, request(text), CHAT)
-        # The looser gate deliberately leaves plain intent words to cosine.
+        # The original five sets alone cannot see these intent changes.
+        if category != "Paraphrase":
+            assert decisions(a, b, 1) == (False, False)
         assert (fact_sets(a) == fact_sets(b)) == (category in ("Paraphrase", "Intent"))
 
 
@@ -51,7 +53,6 @@ def test_comparison_rules():
     assert decisions(*pair, 0.95) == (False, False)
     assert decisions(*pair, 0.98) == (False, True)
     assert decisions(*pair, 0.981) == (True, True)
-    assert decisions(*NEAR_MISSES["Intent"][0], 1) == (False, True)
     assert fact_sets("Send 10 to 20") == fact_sets("Send 20 to 10")
     assert fact_sets("Visit Paris and London") == fact_sets("Visit London then Paris")
     assert fact_sets("Use id a") != fact_sets("Use id the")
@@ -59,6 +60,10 @@ def test_comparison_rules():
 
 
 @pytest.mark.parametrize("pair", [pair for pairs in NEAR_MISSES.values() for pair in pairs] + [
+    ("Can I freeze a membership?", "Can I transfer a membership?"),
+    ("How do I edit my email?", "How do I edit my phone?"),
+    ("Can I change plans?", "Can I change plans abroad?"),
+    ("Check ticket pets", "Check ticket pet"),
     ("Send 10 to 20", "Send 20 to 10"), ("Use +5", "Use -5"), ("Use 1.20", "Use 1.21"),
     ("Return by 2026-12-25", "Return by 2026-12-26"), ("Ship Monday", "Ship Tuesday"),
     ("Check ticket ABC", "Check ticket abc"), ("Use id a", "Use id the"),
@@ -67,6 +72,16 @@ def test_comparison_rules():
 ])
 def test_protected_facts(pair):
     assert cache.facts(pair[0]) != cache.facts(pair[1])
+
+
+@pytest.mark.parametrize("a,b", [
+    ("How do I download statements?", "How can I download a statement?"),
+    ("Could you explain the tariffs?", "What are the tariffs?"),
+    ("Is it possible to export files?", "Can I export a file?"),
+])
+def test_regular_plurals_and_question_frames(a, b):
+    assert decisions(a, b, 0.96) == (False, True)
+    assert cache.facts(a) == cache.facts(b)
 
 
 @pytest.mark.parametrize("vector", [[], [1], [0] * config.EMBED_DIM, [float("nan")] * config.EMBED_DIM])

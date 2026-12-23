@@ -55,7 +55,7 @@ def test_team_keys_and_settings(client):
     admin = auth("test-admin")
     name = secrets.token_hex(12)
     team = client.post(ADMIN, headers=admin, json={"name": name}).json()
-    assert team["cache_threshold"] == 0.98
+    assert team["cache_threshold"] == 0.95
     assert client.post(ADMIN, headers=admin, json={"name": name}).status_code == 409
     url = f"{ADMIN}/{team['id']}"
     assert client.get(url, headers=auth(team["api_key"])).status_code == 401
@@ -88,7 +88,7 @@ def test_eval_limits(client):
         assert response.status_code == 200
         row = client.portal.call(app.state.db.fetchrow, """SELECT rpm, token_budget, budget_inr, cache_threshold
             FROM teams WHERE is_eval ORDER BY id DESC LIMIT 1""")
-        assert tuple(row) == (*expected, 0.98)
+        assert tuple(row) == (*expected, 0.95)
     assert client.post(EVAL, json={"rpm": 0}).status_code == 422
     blocked = client.post(EVAL, json={"blocked_topics": ["test"]}).json()
     denied = client.post(CHAT, headers=auth(blocked["api_key"]), json=BODY)
@@ -318,6 +318,10 @@ def test_pgvector_cache(client):
     for text in ["order 123", "order 124", "cancel", "don't cancel", "coupon A", "coupon B",
                  "return by May 12", "return by June 12"]:
         ask(text)
+    # Even at cosine 1, reject a changed action and allow a regular plural.
+    ask("Can I export a report?")
+    ask("Is it possible to export reports?", "hit")
+    ask("Can I print a report?")
     ask(q, temperature=0.5)
     ask(q, response_format={"type": "json_object"})
     client.portal.call(app.state.db.execute,

@@ -111,25 +111,26 @@ Settings are policy (cheapest, fastest or best_quality), route_policies, token_b
 
 ### M4 cache
 
-New teams start with `cache_threshold=0.98` and `cache_ttl=3600` seconds. Existing teams keep their saved values. Set threshold to 1 for exact only, TTL to 0 to disable caching, or send `Cache-Control: no-store` for one request. A shorter TTL takes effect on the next lookup. Entries also have a fixed expiration set when written. Writes prune expired rows in batches.
+New teams, including public eval teams, start with `cache_threshold=0.95` and `cache_ttl=3600` seconds. Existing teams keep their saved values. Set threshold to 1 for exact only, TTL to 0 to disable caching, or send `Cache-Control: no-store` for one request. A shorter TTL takes effect on the next lookup. Entries also have a fixed expiration set when written. Writes prune expired rows in batches.
 
 1. Authenticate and apply RPM and topic policy first. Bypass tools, multi-turn history, redacted input, active topic classifiers, chaos probes, unknown options and common changing-state queries. Use no-store for any other dynamic inputs. The cache accepts a single user text up to 4096 UTF-8 bytes with optional system or developer instructions.
 2. Partition by team, route, requested model, effective policy, system/developer messages and every supported option including response format, except streaming transport. Hash the exact user text separately. An exact hit needs no provider request.
-3. On an exact miss with semantic caching enabled, a Gemini key and sufficient budget, send just the user text with Google's sentence-similarity prefix to Gemini Embedding 2, even for Groq routes. Compare 768-dimensional vectors with pgvector cosine similarity strictly above the team's threshold. Require matching ordered text after removing limited conversational filler and normalizing the plural of refund. The filter keeps numbers, signs, negatives and most words, but can miss meaningful differences. The extra check intentionally misses some paraphrases. If Gemini is unavailable, exact caching still works.
+3. On an exact miss with semantic caching enabled, a Gemini key and sufficient budget, send just the user text with Google's sentence-similarity prefix to Gemini Embedding 2, even for Groq routes. Compare 768-dimensional vectors with pgvector cosine similarity strictly above the team's threshold. Require matching numbers, labelled IDs, dates, negations and capitalised names, plus the same content words in order after limited question, filler and plural normalization. A changed action or object can invalidate even a very close match. If Gemini is unavailable, exact caching still works.
 4. Store only successful, complete, non-fallback assistant text after any schema validation. Postgres holds the answer, vector, hashes and metadata. Cache hits set `x-tomato-cache: hit`, have a new trace, zero completion usage and no chat ledger charge. SSE clients get one content chunk, optional zero usage and `[DONE]`. Embedding calls can incur separate platform costs. The OpenAI-compatible endpoint returned no token counts in our measurement. For public eval, each embedding attempt holds one token per UTF-8 input byte at the configured price against the daily ceiling. This conservative allowance remains even on failures.
 
 GET `/api/admin/teams/{id}` returns cumulative `cache_hits`, `cache_lookups` and `cache_hit_rate` (hits divided by eligible lookups, zero before the first lookup). Bypasses do not enter the denominator. Run `python scripts/smoke.py --cache-only` with BASE_URL and ADMIN_TOKEN to verify two new teams live.
 
 #### Semantic cache comparison
 
-[See all 60 pairs and the available Gemini cosines](docs/CACHE_SCORES.md). This sample is small. It includes 30 paraphrases and five near-misses each for numbers, IDs, dates, negations, names and intent changes.
+[All 60 measured Gemini cosines and both decisions](docs/CACHE_SCORES.md) cover 30 paraphrases and 30 near-misses, five each for numbers, IDs, dates, negations, names and intent changes. **This sample is small.** We refined the rule on these same examples. Zero observed wrong hits does not guarantee safe reuse on new requests.
 
-| Design | Correct hits confirmed | Wrong hits confirmed | Unresolved paraphrases | Unresolved near-misses |
-| --- | ---: | ---: | ---: | ---: |
-| A, ordered text and cosine > 0.98 | 3 | 0 | 4 | 0 |
-| B, fact sets and cosine > 0.95 | 4 | 0 | 26 | 4 |
+| Design | Correct hits out of 30 | Wrong hits out of 30 |
+| --- | ---: | ---: |
+| A, ordered text and cosine > 0.98 | 6 | 0 |
+| Original B, fact sets and cosine > 0.95 | 29 | 1 |
+| **Revised B (default)**, fact sets plus ordered content and cosine > 0.95 | **9** | **0** |
 
-A remains the default for new teams, including public eval teams. Its gate rejects all 30 near-misses. B accepts more of the measured paraphrases but relies on cosine for one-word intent changes. Four such decisions are still open. Gemini returned HTTP 403 after two pairs. Seven other scores come from the earlier run. The 51 missing cosines prevent a full comparison.
+Original B would replay a return answer for an exchange request (row 58, cosine 0.973119). Revised B rejects that change and gains three paraphrases over A. The stricter content check also rejects genuine synonyms such as “change” and “update”, missing 21 of the 30 paraphrases.
 
 Run `python -m scripts.cache_scores` with `GEMINI_API_KEY` to measure or resume. The [script](scripts/cache_scores.py) rules out any design with a wrong hit, then chooses the most correct hits. It keeps A on a tie.
 
@@ -156,6 +157,8 @@ Only single-choice text and local functions are allowed. Output defaults to 1,02
 1. Check `/api/eval/providers` and the remaining daily budget before starting. The grader makes paid calls and creates seven persistent eval teams, including one with a 20,000-token budget for the denial check. It never saves their keys.
 2. Export `BASE_URL` as the web origin in the shell. Run `python scripts/grade.py` with Python 3.12 and httpx. It uses only that origin, the issued keys and the published read-only demo login. It ignores local credential files. The refund-intent seed and a completed comparison must be available.
 3. Inspect PASS and FAIL lines, trace IDs and the printed manual checklist. Any failed check exits nonzero.
+
+For a focused run use `python scripts/grade.py --cache-only` with the same origin. This creates three persistent eval teams and runs the cold, exact, semantic, isolation, changed fact, JSON repair, cached stream and trace checks. It also probes rows 11 and 58 of the benchmark. Disable eval hooks again after grading and verify both public routes return 404.
 
 The ten-request burst mixes uncached streams and ordinary completions. A separate burst replays 50 concurrent streams on a warmed key and reports nearest-rank p95 when the trace check passes with 50 cached load traces. This measures the cached path only. Measuring live provider overhead requires separate timing inside the gateway.
 

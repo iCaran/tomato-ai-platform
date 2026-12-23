@@ -15,7 +15,7 @@ ALTER TABLE teams
     ADD COLUMN IF NOT EXISTS token_budget bigint NOT NULL DEFAULT 1000000,
     ADD COLUMN IF NOT EXISTS rpm integer NOT NULL DEFAULT 60,
     ADD COLUMN IF NOT EXISTS blocked_topics text[] NOT NULL DEFAULT '{}',
-    ADD COLUMN IF NOT EXISTS cache_threshold double precision NOT NULL DEFAULT 0.98,
+    ADD COLUMN IF NOT EXISTS cache_threshold double precision NOT NULL DEFAULT 0.95,
     ADD COLUMN IF NOT EXISTS cache_ttl integer NOT NULL DEFAULT 3600,
     ADD COLUMN IF NOT EXISTS cache_hits bigint NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS cache_lookups bigint NOT NULL DEFAULT 0,
@@ -23,7 +23,7 @@ ALTER TABLE teams
     ADD COLUMN IF NOT EXISTS spent_inr numeric NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS used_tokens bigint NOT NULL DEFAULT 0;
 
-ALTER TABLE teams ALTER COLUMN cache_threshold SET DEFAULT 0.98;
+ALTER TABLE teams ALTER COLUMN cache_threshold SET DEFAULT 0.95;
 
 CREATE TABLE IF NOT EXISTS chat_cache (
     team_id bigint NOT NULL REFERENCES teams(id) ON DELETE CASCADE,

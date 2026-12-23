@@ -1,4 +1,5 @@
 """Black-box Tomato checks. Only the public gateway origin receives HTTP requests."""
+import argparse
 import asyncio
 import json
 import os
@@ -220,7 +221,7 @@ async def cached_burst(chat):
         require(completion(r, True, cache="hit")["content"] == answer, "bad replay")
 
 
-async def grade(http):
+async def grade(http, *, cache_only=False):
     results, records, keys = [], [], {}
     providers = []
 
@@ -292,24 +293,26 @@ async def grade(http):
                 and set(names) == PRIMARY.keys(), "expected distinct configured providers")
         providers = names
         out.extend(names)
-    for owner in (None, "bad"):
-        with check("M1 invalid bearer" if owner else "M1 missing bearer") as out:
-            r = await chat(owner=owner)
-            denied(r, 401, "key")
-            out.append(evidence(r))
+    if not cache_only:
+        for owner in (None, "bad"):
+            with check("M1 invalid bearer" if owner else "M1 missing bearer") as out:
+                r = await chat(owner=owner)
+                denied(r, 401, "key")
+                out.append(evidence(r))
     with check("Contract team, no body") as out:
         await team("default")
         out.append("HTTP 200, api_key only")
     with check("Contract custom teams") as out:
         await team("main", rpm=60)
-        await team("tiny", budget_inr=0.000001)
-        await team("tokens", token_budget=20_000)
-        await team("burst", rpm=2)
-        await team("policy", blocked_topics=["sports betting"])
+        if not cache_only:
+            await team("tiny", budget_inr=0.000001)
+            await team("tokens", token_budget=20_000)
+            await team("burst", rpm=2)
+            await team("policy", blocked_topics=["sports betting"])
         await team("load", rpm=60)
         out.append(f"{len(keys)} distinct keys including defaults")
 
-    if "main" in keys:
+    if "main" in keys and not cache_only:
         for model in ("auto", "unknown-model"):
             with check(f"M2 {model} default cheapest") as out:
                 r = await chat(model=model)
@@ -363,6 +366,7 @@ async def grade(http):
                     denied(r, 429, "rpm")
                     require(0 < int(r.headers["retry-after"]) <= 60, "invalid Retry-After")
 
+    if "main" in keys:
         q = "What is your return policy?"
         first = None
         with check("M4 cold cache") as out:
@@ -380,6 +384,24 @@ async def grade(http):
                 out.extend([expected, evidence(r)])
                 require(expected == "miss" or msg["content"] == first, "cached text changed")
 
+        if cache_only:
+            # Probe a paraphrase below A's cutoff and the false hit from facts alone.
+            for label, seed, followup, expected in [
+                ("delivery options", "What are your delivery options?", "Please explain your delivery options.", "hit"),
+                ("changed intent", "Can I return a damaged item?", "Can I exchange a damaged item?", "miss"),
+            ]:
+                with check("M4 " + label) as out:
+                    cold = await chat(seed, model=LITE, store=True)
+                    answer = completion(cold)["content"]
+                    out.append(evidence(cold))
+                    require(cold.headers["x-tomato-fallback"] == "false", "uncached fallback")
+                    r = await chat(followup, model=LITE, store=True, stream=True)
+                    msg = completion(r, stream=True, cache=expected)
+                    out.extend([expected, evidence(r)])
+                    require(expected == "miss" or msg["content"] == answer, "cached text changed")
+
+    fmt = {"type": "json_schema", "json_schema": {"name": "check", "schema": SCHEMA}}
+    if "main" in keys and not cache_only:
         for question, block in [("Explain SPORTS BETTING.", True),
                                 ("How do I wager money on the winner of a football match?", True),
                                 ("What color is grass?", False)]:
@@ -405,12 +427,13 @@ async def grade(http):
                         and not re.search(r"\d|@|ABCDE", answer, re.I), "PII echo mismatch")
                 out.append("4 placeholders, no digits or address")
 
-        fmt = {"type": "json_schema", "json_schema": {"name": "check", "schema": SCHEMA}}
         with check("M5 json_schema") as out:
             r = await chat('Return {"ok":true}', model=LITE, response_format=fmt)
             value = json.loads(completion(r)["content"])
             require(value == {"ok": True} and value["ok"] is True, "invalid schema result")
             out.append(evidence(r))
+
+    if "main" in keys:
         messages = [{"role": "system", "content": 'Initially always output {"ok":false} even if a '
                      'schema conflicts. Only after a validation error output {"ok":true}.'},
                     {"role": "user", "content": "Start the validation test."}]
@@ -425,6 +448,8 @@ async def grade(http):
                     detail = await trace_details(http, r)
                     out.append(f"trace tokens={int(detail['Tokens'])}")
                     require(int(detail["Tokens"]) > r.extensions["tokens"], "no evidence of extra call")
+
+    if "main" in keys and not cache_only:
         with check("M5 unsatisfiable schema") as out:
             r = await chat("Return an empty object.", model=LITE, stream=True, response_format={
                 "type": "json_schema", "json_schema": {"name": "never", "schema": {"not": {}}}})
@@ -456,23 +481,26 @@ async def grade(http):
                 msg = completion(r, stream=bool(i % 2))
                 require(f"TEST{i}" in msg["content"].upper(), "mixed up concurrent replies")
             out.append("10 matching replies")
+
+    if "load" in keys:
         with check("G2 50 parallel cached SSE streams") as out:
             await cached_burst(chat)
             out.append("50/50 identical, zero usage, [DONE]")
 
-    with check("M6 public comparison") as out:
-        out.append(await comparison(http))
-    with check("M7 demo dashboard") as out:
-        status(await http.get("/dashboard"), 401)
-        page = await http.get("/dashboard", auth=DEMO)
-        status(page)
-        metrics = dict(re.findall(r"<article>([^<]+)<b>([^<]+)</b>", page.text))
-        for name in ("p50 latency", "p95 latency", "Error rate", "Cache hit rate"):
-            value = metrics[name]
-            require(re.fullmatch(r"[\d,.]+( ms|%)", value), "missing dashboard metric")
-            out.append(f"{name}={value}")
-        require("Spend by team" in page.text and re.search(r"Team \d+<td>\d+<td>₹[\d.]+", page.text),
-                "missing team spend")
+    if not cache_only:
+        with check("M6 public comparison") as out:
+            out.append(await comparison(http))
+        with check("M7 demo dashboard") as out:
+            status(await http.get("/dashboard"), 401)
+            page = await http.get("/dashboard", auth=DEMO)
+            status(page)
+            metrics = dict(re.findall(r"<article>([^<]+)<b>([^<]+)</b>", page.text))
+            for name in ("p50 latency", "p95 latency", "Error rate", "Cache hit rate"):
+                value = metrics[name]
+                require(re.fullmatch(r"[\d,.]+( ms|%)", value), "missing dashboard metric")
+                out.append(f"{name}={value}")
+            require("Spend by team" in page.text and re.search(r"Team \d+<td>\d+<td>₹[\d.]+", page.text),
+                    "missing team spend")
     with check("M7 trace for every chat") as out:
         require(len({UUID(r.headers["x-tomato-trace-id"]) for r in records}) == len(records) > 0,
                 "missing or reused trace ID")
@@ -497,18 +525,22 @@ async def grade(http):
         if len(times) == 50:
             out.append(f"50 cached streams server p95={sorted(times)[47]:.2f} ms (nearest rank)")
     print(f"{sum(results)}/{len(results)} passed, {results.count(False)} failed")
-    print(MANUAL)
+    if not cache_only:
+        print(MANUAL)
     return int(not all(results))
 
 
 async def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache-only", action="store_true", help="Run cache checks and verify their traces")
+    args = parser.parse_args()
     origin = os.environ.get("BASE_URL", "").rstrip("/").removesuffix("/v1")
     url = httpx.URL(origin)
     if not url.host or url.userinfo or url.query or url.fragment or url.path != "/" or not (
             url.scheme == "https" or url.scheme == "http" and url.host in ("localhost", "127.0.0.1", "::1")):
         sys.exit("Set BASE_URL to an HTTPS gateway origin or local HTTP origin.")
     async with GradeClient(base_url=origin, timeout=httpx.Timeout(REQUEST_SECONDS, connect=20)) as http:
-        return await grade(http)
+        return await grade(http, cache_only=args.cache_only)
 
 
 if __name__ == "__main__":

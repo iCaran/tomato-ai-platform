@@ -4,7 +4,6 @@ import asyncio
 import json
 import math
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -12,38 +11,23 @@ import httpx
 from dotenv import load_dotenv
 
 from scripts.cache_pairs import NEAR_MISSES, PARAPHRASES
-from tomato.cache import embed, facts
+from tomato.cache import FILLER, embed, facts, fact_sets
 from tomato.config import EMBED_DIM, EMBED_MODEL, EMBED_PREFIX
 
-DATES = set("""january february march april may june july august september october november december
-    jan feb mar apr jun jul aug sep sept oct nov dec monday tuesday wednesday thursday friday
-    saturday sunday mon tue wed thu fri sat sun""".split())
-NEGATIONS = {"no", "not", "never", "neither", "nor", "without", "cannot", "none"}
-OPENERS = set("""how what what's when where why who is are was were please explain do does did
-    can could would should will has have may tell show send use visit check cancel return ship""".split())
-ID = re.compile(r"(?:\b(?:id|order|ticket|code|coupon|reference|account|sku|invoice|identifier|ref|"
-                r"booking|number)\b[\s:#=]+|#)(?!(?:before|after|for|from|to|on|in|with|by|is)\b)"
-                r"([\w.-]+)", re.I)
-TOKEN = re.compile(r"[+-]?\w+(?:['./-]\w+)*")
 
-
-def fact_sets(text):
-    # Treat digit-bearing tokens (including ISO dates and alphanumeric IDs) as indivisible.
-    # Case also matters for labelled IDs. Ignore routine sentence-initial capitals.
-    text = text.replace("’", "'")
-    ids = {value.rstrip(".") for value in ID.findall(text)}
-    numbers, dates, negatives, names = set(), set(), set(), set()
-    for i, word in enumerate(TOKEN.findall(text)):
-        lower = word.lower()
-        if any(c.isdigit() for c in word):
-            numbers.add(word)
-        elif lower in DATES:
-            dates.add(lower)
-        elif lower in NEGATIONS or lower.endswith("n't"):
-            negatives.add(lower)
-        elif word != "I" and any(c.isupper() for c in word) and (i or lower not in OPENERS):
-            names.add(word)
-    return numbers, ids, dates, negatives, names
+def ordered_facts(text):
+    """Keep design A as the original ordered baseline."""
+    words = text.replace("’", "'").strip().rstrip("?.!").split()
+    keep = []
+    for i, word in enumerate(words):
+        # A short ID can itself be a common word. Preserve labelled values verbatim.
+        label = i and words[i-1].lower().rstrip(":") in {
+            "id", "order", "ticket", "code", "coupon", "reference", "account", "sku", "invoice",
+            "identifier", "ref", "product", "customer", "user", "booking", "number", "#"}
+        if not label and (word in FILLER or (i == 0 and word.lower() in FILLER)):
+            continue
+        keep.append("refund" if word == "refunds" and not label else word)
+    return keep or text
 
 
 def cases():
@@ -55,8 +39,8 @@ def cases():
 
 
 def decisions(left, right, score):
-    return (score > 0.98 and facts(left) == facts(right),
-            score > 0.95 and fact_sets(left) == fact_sets(right))
+    return (score > 0.98 and ordered_facts(left) == ordered_facts(right),
+            score > 0.95 and facts(left) == facts(right))
 
 
 def cosine(a, b):
@@ -65,10 +49,12 @@ def cosine(a, b):
 
 def report(scores):
     counts = [[0, 0], [0, 0]]
+    baseline = [0, 0]
     print("| # | Class | First text | Second text | Cosine | A | B |")
     print("| ---: | --- | --- | --- | ---: | --- | --- |")
     for i, (category, left, right) in enumerate(cases(), 1):
         score = scores[left, right]
+        baseline[category != "Paraphrase"] += score > 0.95 and fact_sets(left) == fact_sets(right)
         hits = decisions(left, right, score)
         for count, hit in zip(counts, hits):
             count[category != "Paraphrase"] += hit
@@ -76,7 +62,8 @@ def report(scores):
         print(f"| {i} | {category} | {left} | {right} | {score:.6f} | {x} | {y} |")
     print()
     for design, (correct, wrong) in zip("AB", counts):
-        print(f"- {design} had {correct} correct hits and {wrong} wrong hits.")
+        print(f"- {design} had {correct} correct and {wrong} wrong.")
+    print(f"- Before the content check, B had {baseline[0]} correct and {baseline[1]} wrong.")
     safe = [(correct, design) for design, (correct, wrong) in zip("AB", counts) if not wrong]
     if safe:
         print(f"- Choose {max(safe, key=lambda item: item[0])[1]} on this small sample.")
@@ -89,9 +76,8 @@ async def measure(path):
     config = [EMBED_MODEL, EMBED_DIM, EMBED_PREFIX]
     saved = json.loads(path.read_text()) if path.exists() else {}
     vectors = saved["vectors"] if saved.get("config") == config else {}
-    # Score the cases where intent depends on cosine first.
     pairs = [(a, b) for _, a, b in cases()]
-    texts = dict.fromkeys(text for pair in NEAR_MISSES["Intent"] + pairs for text in pair)
+    texts = dict.fromkeys(text for pair in pairs for text in pair)
     async with httpx.AsyncClient() as http:
         for text in texts:
             if text in vectors:

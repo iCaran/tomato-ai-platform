@@ -28,7 +28,7 @@ class Settings(BaseModel):
     budget_inr: Decimal = Field(Decimal(100), ge=0, max_digits=18, decimal_places=6)
     rpm: int = Field(60, ge=1, lt=2**31)
     blocked_topics: list[Name] = Field(default_factory=list, max_length=100)
-    cache_threshold: float = Field(0.98, ge=0, le=1)
+    cache_threshold: float = Field(0.95, ge=0, le=1)
     cache_ttl: int = Field(3600, ge=0, lt=2**31)
 
 

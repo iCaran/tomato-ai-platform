@@ -12,8 +12,8 @@ from tomato import control
 
 
 def test_team_defaults():
-    assert control.Settings().cache_threshold == 0.98
-    assert control.Team(name="eval", **control.EvalOptions().model_dump()).cache_threshold == 0.98
+    assert control.Settings().cache_threshold == 0.95
+    assert control.Team(name="eval", **control.EvalOptions().model_dump()).cache_threshold == 0.95
 
 
 def test_published_table():
@@ -23,18 +23,19 @@ def test_published_table():
     for i, (row, case) in enumerate(zip(rows, scores.cases(), strict=True), 1):
         category, a, b = case
         assert row[:4] == [str(i), category, a, b]
-        if row[4] == "—":
-            expected = ["?" if passed else "gate" for passed in scores.decisions(a, b, 1)]
-        else:
-            score = float(row[4].split()[0])
-            expected = ["hit" if hit else "miss" for hit in scores.decisions(a, b, score)]
-        assert row[5:] == expected
+        score = float(row[4])
+        assert -1 <= score <= 1
+        assert row[5:] == ["hit" if hit else "miss" for hit in scores.decisions(a, b, score)]
+    correct = [row for row in rows if row[1] == "Paraphrase"]
+    assert [sum(row[i] == "hit" for row in correct) for i in (5, 6)] == [6, 9]
+    assert all(row[5:] == ["miss", "miss"] for row in rows if row not in correct)
+    assert [row[0] for row in rows if row not in correct and float(row[4]) > 0.95
+            and scores.fact_sets(row[2]) == scores.fact_sets(row[3])] == ["58"]
 
 
 def test_interrupted_run(tmp_path, monkeypatch):
     pair = scores.NEAR_MISSES["Intent"][0]
     monkeypatch.setattr(scores, "cases", lambda: [("Intent", *pair)])
-    monkeypatch.setattr(scores, "NEAR_MISSES", {"Intent": [pair]})
     monkeypatch.setenv("GEMINI_API_KEY", "fixture")
     path = tmp_path / "vectors.json"
     denied = httpx.HTTPStatusError("denied", request=None, response=httpx.Response(403))
@@ -51,13 +52,12 @@ def test_interrupted_run(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("intent_score, winner", [(0.95, "B"), (0.951, "A")])
-def test_zero_wrong_hits_before_recall(capsys, intent_score, winner):
-    # With all paraphrases above both cutoffs, B has better recall. One wrong hit disqualifies it.
-    sample = {(a, b): 0.9 if category == "Intent" else 1.0 for category, a, b in scores.cases()}
-    sample[scores.NEAR_MISSES["Intent"][0]] = intent_score
-    scores.report(sample)
+def test_zero_wrong_hits_before_recall(capsys, monkeypatch, intent_score, winner):
+    # A hypothetical negative with equal normalized content tests the selection rule.
+    pairs = [("Paraphrase", *scores.PARAPHRASES[0]), ("Intent", "Show prices", "Show price")]
+    monkeypatch.setattr(scores, "cases", lambda: pairs)
+    scores.report({pairs[0][1:]: 0.97, pairs[1][1:]: intent_score})
     output = capsys.readouterr().out
     assert f"Choose {winner}" in output
-    assert "A had 7 correct hits and 0 wrong hits" in output
-    assert f"B had 30 correct hits and {1 if winner == 'A' else 0} wrong hits" in output
-    assert output.count(" | Paraphrase | ") == 30
+    assert "A had 0 correct and 0 wrong" in output
+    assert f"B had 1 correct and {int(winner == 'A')} wrong" in output

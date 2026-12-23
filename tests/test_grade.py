@@ -191,3 +191,29 @@ def test_grade_timeout_includes_reading_body(monkeypatch):
 
     with pytest.raises(TimeoutError):
         asyncio.run(run())
+
+
+def test_cache_only_grade_limits_teams_and_requests(capsys):
+    teams, chats = [], []
+
+    def handler(request):
+        if request.url.path == "/api/eval/team":
+            teams.append(request.content)
+            return httpx.Response(200, json={"api_key": f"fixture-{len(teams)}"})
+        if request.url.path == grade.CHAT:
+            chats.append(request)
+        return httpx.Response(404, headers={"x-tomato-trace-id": str(uuid4())})
+
+    async def run():
+        async with grade.GradeClient(base_url="https://test", transport=httpx.MockTransport(handler)) as client:
+            return await grade.grade(client, cache_only=True)
+
+    assert asyncio.run(run()) == 1
+    assert len(teams) == 3
+    assert len(chats) == 10  # Five standard, two failed seeds, two repairs, one burst seed.
+    assert all("cache-control" not in r.headers for r in chats)
+    out = capsys.readouterr().out
+    for label in ["M4 semantic", "M4 changed intent", "M4 delivery options", "M5 streamed repair",
+                  "G2 50 parallel", "M7 trace"]:
+        assert "FAIL " + label in out
+    assert "M3 " not in out and "M6 " not in out and "fixture-" not in out

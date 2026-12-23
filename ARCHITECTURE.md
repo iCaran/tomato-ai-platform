@@ -38,11 +38,13 @@ All three processes use the same [validation handler](tomato/validation.py). It 
 
 ## Semantic cache selection
 
-New admin and public eval teams share the `Team` default of 0.98, also set in SQL. Existing thresholds are preserved. After an exact miss, pgvector requires cosine strictly above the team's threshold and equality of an ordered text digest. That digest strips limited filler and normalizes “refunds”, preserving both order and ordinary intent words. An unavailable embedding leaves the exact path usable. The [eligibility and bypass rules](README.md#m4-cache) apply before either lookup.
+New admin and public eval teams share a 0.95 threshold through `Team` and the SQL default. The migration changes no saved thresholds. The [eligibility and bypass rules](README.md#m4-cache) apply first. An exact digest match still returns immediately without an embedding. With threshold 1 or an unavailable embedding, only exact matches can hit.
 
-The [offline comparison](docs/CACHE_SCORES.md) also evaluates 0.95 with equality of five sets covering numbers, IDs, dates, negations and capitalised names. This allows different wording but loses order and negation scope. For example, swapping the source and destination numbers can preserve both sets of facts. The two gates use the same cosine for each pair. Any wrong hit disqualifies a design before counting correct hits.
+After an exact miss, pgvector requires cosine strictly above the team's threshold and a matching digest. Design B hashes five sorted sets (numbers, labelled IDs, calendar terms, negations and capitalised names) together with the ordered content words. Sorting makes the sets deterministic. Keeping the sequence prevents a verb substitution, swapped amounts or a moved negation from disappearing. The gateway and benchmark share this function. The new digest applies to all semantic lookups. Older entries still support exact replay but need a fresh write for semantic reuse. No additional prompt text is stored.
 
-The sample is small and incomplete. The ordered gate rejects all 30 near-misses. Four intent changes still need Gemini scores to evaluate the alternative, so the facts-only gate remains in the benchmark.
+The content check normalizes common question openings such as “Is it possible to” and “Can I”, skips limited filler and folds a final s on simple lowercase words while protecting labelled values. This heuristic can miss synonyms and misread singular words ending in s. Use exact-only caching when that risk is unacceptable.
+
+The [60-pair comparison](docs/CACHE_SCORES.md) used real Gemini embeddings. A (> 0.98) scored 6 correct hits and zero wrong hits. The original facts-only B (> 0.95) scored 29 and one, confusing return and exchange. Revised B scored 9 and zero, winning among designs with no wrong hits. **The sample is small** and was used to tune the rule. It does not measure the wrong-hit rate on independent traffic.
 
 ## Data model
 
@@ -94,6 +96,6 @@ The ASGI deadline wraps the entire web or agent HTTP exchange inside any chat tr
 
 The admin cache diagnostic compares the latest 50 stored rows per team using SQL lag within each scope and facts group. A missing vector or preceding row produces a null score. It exposes no content, hashes or vector values. Stored rows can include expired entries pending pruning.
 
-The public grader reads through the final byte under its own 40-second timeout. It distinguishes an explicit in-band stream error from an HTTP error when verifying trace outcomes. G2 verifies an exact hit before concurrent replay because a fallback response cannot populate the cache. Its p95 sample includes only the 50 streaming hits.
+The public grader’s `--cache-only` mode uses three eval teams, adds a below-0.98 paraphrase and a changed action, and checks traces for every chat. The public grader reads through the final byte under its own 40-second timeout. It distinguishes an explicit in-band stream error from an HTTP error when verifying trace outcomes. G2 verifies an exact hit before concurrent replay because a fallback response cannot populate the cache. Its p95 sample includes only the 50 streaming hits.
 
 Web, the agent, the worker’s evaluation client and the public grader use the same request budget in `tomato/config.py`. The worker applies it to one model and case invocation. A full comparison contains many such requests and can last longer.

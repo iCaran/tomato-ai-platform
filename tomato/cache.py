@@ -19,9 +19,21 @@ CHANGING = re.compile(
     r"\b(now|current\w*|latest|today|yesterday|tomorrow|live|status|track\w*|weather|"
     r"balance|inventory|stock|random|timestamp|this (?:week|month|year)|where is my|"
     r"what(?:'s| is) the (?:time|date)|my (?:location|orders|account))\b", re.I)
-# Keep unfamiliar words, dates, units, signs, identifiers, negations and their order.
-# Removing only conversational filler is deliberately stricter than extracting digits.
+DATES = set("""january february march april may june july august september october november december
+    jan feb mar apr jun jul aug sep sept oct nov dec monday tuesday wednesday thursday friday
+    saturday sunday mon tue wed thu fri sat sun""".split())
+NEGATIONS = {"no", "not", "never", "neither", "nor", "without", "cannot", "none"}
+OPENERS = set("""how what what's when where why who is are was were please explain do does did
+    can could would should will has have may tell show send use visit check cancel return ship""".split())
+ID = re.compile(r"(?:\b(?:id|order|ticket|code|coupon|reference|account|sku|invoice|identifier|ref|"
+                r"booking|number)\b[\s:#=]+|#)(?!(?:before|after|for|from|to|on|in|with|by|is)\b)"
+                r"([\w.-]+)", re.I)
+TOKEN = re.compile(r"[+-]?\w+(?:['./-]\w+)*")
 FILLER = set("a an the please could would can do does is are how what what's explain".split())
+REQUEST = re.compile(r"^(?:can|could|would) you explain\b", re.I)
+POSSIBLE = re.compile(r"^is it possible (?:for me )?to\b", re.I)
+# Limit plural folding to simple lowercase words. Leave -ss, -is and -us alone.
+PLURAL = re.compile(r"([a-z]{4,})(?<![siu])s")
 DB_ERRORS = (OSError, asyncpg.PostgresError, asyncpg.InterfaceError)
 
 
@@ -29,8 +41,30 @@ def digest(obj):
     return sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).digest()
 
 
+def fact_sets(text):
+    # Treat digit-bearing tokens (including ISO dates and alphanumeric IDs) as indivisible.
+    # Case also matters for labelled IDs. Ignore routine sentence-initial capitals.
+    text = text.replace("’", "'")
+    ids = {value.rstrip(".") for value in ID.findall(text)}
+    numbers, dates, negatives, names = set(), set(), set(), set()
+    for i, word in enumerate(TOKEN.findall(text)):
+        lower = word.lower()
+        if any(c.isdigit() for c in word):
+            numbers.add(word)
+        elif lower in DATES:
+            dates.add(lower)
+        elif lower in NEGATIONS or lower.endswith("n't"):
+            negatives.add(lower)
+        elif word != "I" and any(c.isupper() for c in word) and (i or lower not in OPENERS):
+            names.add(word)
+    return numbers, ids, dates, negatives, names
+
+
 def facts(text):
-    words = text.replace("’", "'").strip().rstrip("?.!").split()
+    # Keep order as well as facts. A lone changed verb or object can reverse intent.
+    normalized = REQUEST.sub("explain", text.strip())
+    normalized = POSSIBLE.sub("Can I", normalized)
+    words = normalized.replace("’", "'").rstrip("?.!").split()
     keep = []
     for i, word in enumerate(words):
         # A short ID can itself be a common word. Preserve labelled values verbatim.
@@ -39,8 +73,9 @@ def facts(text):
             "identifier", "ref", "product", "customer", "user", "booking", "number", "#"}
         if not label and (word in FILLER or (i == 0 and word.lower() in FILLER)):
             continue
-        keep.append("refund" if word == "refunds" and not label else word)
-    return digest(keep or text)
+        plural = None if label else PLURAL.fullmatch(word)
+        keep.append(plural[1] if plural else word)
+    return digest([keep or text, *map(sorted, fact_sets(text))])
 
 
 def partition(team, body, route):
