@@ -75,3 +75,7 @@ These are proposed tests and changes for higher traffic.
 2. If quotas rise, measure team-row lock waits and database pool waits, especially for one busy team. Separate cache counters from the budget row and batch counter updates. Keep budget admission transactional.
 3. Watch the oldest pending trace, local drops and dashboard lag. Batch inserts and add consumers to the same group, acknowledging only committed events. If delivery must survive a web crash, persist an outbox before returning and measure the extra latency.
 4. Validate with 50 simultaneous uncached streams. Measure upstream spans per trace, exclude overlapping provider waits only once, then compute p95 across requests. Report incomplete streams and held reservations alongside latency.
+
+### Deadline and diagnostics
+
+The ASGI deadline wraps the entire web or agent HTTP exchange inside any chat tracing. At 39 seconds it cancels the handler, prevents late sends during cleanup and budgets the final second for a timeout response. A committed SSE response keeps HTTP 200 with an interrupted trace. Web uses a 10-second upstream inactivity timeout within that budget. Provider errors and failed trace delivery log the trace ID. Upstream 429 diagnostics include recognized quota units, numeric limits and retry seconds when present, without logging the error body.

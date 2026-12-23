@@ -14,6 +14,7 @@ from redis.exceptions import RedisError
 
 from . import control, gateway, routing, tracing, dashboard, prompts
 from .config import EVAL_DAILY_INR
+from .deadline import Deadline
 from .validation import handlers
 
 
@@ -61,7 +62,7 @@ async def lifespan(app):
         async with pool.acquire() as conn:
             await apply_schema(conn, os.getenv("AGENT_API_KEY", ""))
         async with Redis.from_url(os.environ["REDIS_URL"]) as redis, httpx.AsyncClient(
-            timeout=httpx.Timeout(90, connect=10)
+            timeout=httpx.Timeout(10)
         ) as client:
             app.state.http = client
             app.state.db = pool
@@ -71,6 +72,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan, exception_handlers=handlers)
+app.add_middleware(Deadline)
 app.add_middleware(tracing.TraceRequests)
 app.include_router(prompts.router)
 app.include_router(dashboard.router)

@@ -20,7 +20,7 @@ async def publish(redis, queue):
             async with asyncio.timeout(2):
                 await redis.xadd(STREAM, {"event": json.dumps(event)})
         except Exception:
-            logging.warning("Trace publish failed")
+            logging.warning("Trace publish failed trace=%s", event["id"])
         finally:
             queue.task_done()
 
@@ -80,4 +80,4 @@ class TraceRequests:
             try:
                 scope["app"].state.traces.put_nowait(trace)
             except (AttributeError, asyncio.QueueFull):
-                logging.warning("Trace queue unavailable")
+                logging.warning("Trace queue unavailable trace=%s", trace["id"])

@@ -1,6 +1,8 @@
 import asyncio
 import json
+import logging
 import random
+import re
 from contextlib import aclosing, nullcontext
 from copy import deepcopy
 
@@ -150,12 +152,34 @@ class Retryable(HTTPException):
     """Only upstream failures may trigger a second paid request."""
 
 
-async def check_response(response, settle, pinned=False):
+async def throttle(response):
+    # Error bodies can include credentials or prompts. Extract only known units and counts.
+    await response.aread()
+    text = response.text[:16384]
+    unit = re.search(r"\b(RPM|RPD|TPM|TPD)\b", text, re.I)
+    if not unit:
+        unit = re.search(r"(Requests|Tokens)Per(Minute|Day)", text, re.I)
+    count = re.search(r'\b(?:limit|quotaValue)"?[: ]+\s*"?([\d,]{1,16})\b', text, re.I)
+    retry = response.headers.get("retry-after", "")
+    return (f"unit={unit[0] if unit else '-'} limit={count[1] if count else '-'} "
+            f"retry_s={retry if re.fullmatch('[0-9]{1,9}', retry) else '-'}")
+
+
+async def check_response(response, settle, pinned, ref):
     status = response.status_code
     if response.is_success:
         return
     if settle and 400 <= status < 500:
         await settle({"prompt_tokens": 0, "completion_tokens": 0})
+    if ref:
+        detail = ""
+        if status == 429:
+            try:
+                async with asyncio.timeout(1):
+                    detail = await throttle(response)
+            except (httpx.HTTPError, TimeoutError, ValueError):
+                pass
+        logging.warning("trace=%s provider=%s model=%s upstream=%d %s", *ref, status, detail)
     if status in (400, 413, 422):
         raise Rejected(status, "Provider rejected the request")
     if status == 429:
@@ -179,9 +203,10 @@ async def attempt(state, body, provider, key, inject, include_usage, team, heade
             "POST", ENDPOINTS[provider], json=body, headers={"Authorization": f"Bearer {key}"}
         )
     start = routing.monotonic()
+    ref = (headers["x-tomato-trace-id"], provider, body["model"])
     try:
         async with upstream as response:
-            await check_response(response, settle, team.get("pin_model"))
+            await check_response(response, settle, team.get("pin_model"), None if inject else ref)
             if body.get("stream"):
                 async for item in events(response, include_usage, settle):
                     yield item
@@ -195,10 +220,13 @@ async def attempt(state, body, provider, key, inject, include_usage, team, heade
                     await settle(result.get("usage"))
                 yield result
     except httpx.TimeoutException:
+        logging.warning("trace=%s provider=%s model=%s timeout", *ref)
         raise Retryable(504, "Provider timed out") from None
     except httpx.HTTPError:
+        logging.warning("trace=%s provider=%s model=%s transport error", *ref)
         raise Retryable(502, "Provider unavailable") from None
     except BAD_PAYLOAD:
+        logging.warning("trace=%s provider=%s model=%s invalid response", *ref)
         raise Retryable(502, "Invalid provider response") from None
     now = routing.monotonic()
     state.latencies[body["model"]].append((now, now - start))

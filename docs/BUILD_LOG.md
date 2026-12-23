@@ -291,3 +291,10 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Set Railway web to `EVAL_DAILY_INR=50` and enabled eval hooks. Provider discovery returned 200. One live run of `scripts/grade.py` passed 35/36 with seven persistent eval teams. Both forced failovers, the three budget and rate checks, ten parallel uncached requests in 1.78 seconds and all 44 trace checks passed.
 - G2 reported an empty or incomplete answer. The grader recorded 44 requests, which places the failure at warm-up before the 50 cached streams. No cached p95 was measured. The cause remains open. Disabled hooks immediately after the run. Web health returned 200 and both provider discovery and team creation returned 404.
 - **What to check yourself** — Review the warm-up finish reason and token usage against provider records before repeating the load test. The grader explicitly requests 512 output tokens. The elevated 1,024-token cap leaves that smaller request unchanged.
+
+## Shared request deadline and live diagnostics
+
+- The HTTP client had separate 90-second waits and retries could restart the clock. Web and agent now share a 40-second policy per inbound request. A single deadline covers storage, provider attempts, waits and streaming. It leaves one second to finish an error response. Slow cancellation cleanup cannot send late data.
+- Upstream failures and trace delivery warnings now carry trace IDs. Rate-limit logging extracts only known units, counts and numeric retry delays. This keeps provider text and credentials out of the logs. Simulated failures skip upstream logging.
+- Added tests for stalls during authentication, provider fallback, pinned backoff, an active stream, slow cleanup and redacted quota logging. Docker is unavailable locally.
+- **What to check yourself** — Compare interrupted stream traces and outstanding holds with upstream usage. A timeout cannot establish whether an upstream provider billed the attempt.

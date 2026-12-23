@@ -790,3 +790,88 @@ def test_pinned_daily_quota(setup):
     result = client.post(CHAT, json=BODY, headers={"x-tomato-pin-model": "true"})
     assert result.status_code == 429 and result.headers["retry-after"] == "864"
     assert len(calls) == 1
+
+@pytest.mark.parametrize("mode", ["fallback", "pinned", "stream", "storage"])
+def test_shared_request_deadline(setup, monkeypatch, mode):
+    from tomato import deadline
+
+    assert deadline.REQUEST_SECONDS == 40
+    monkeypatch.setattr(deadline, "REQUEST_SECONDS", 1.15)
+    client, state = setup
+    calls = []
+
+    class Endless(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield gateway.event({"choices": [{"delta": {"content": "partial"}}]}).encode()
+            await asyncio.Event().wait()
+
+    async def handler(request):
+        calls.append(json.loads(request.content)["model"])
+        if mode == "stream":
+            return httpx.Response(200, stream=Endless())
+        if mode == "pinned":
+            return httpx.Response(429)
+        if calls[-1] == config.LITE:
+            return httpx.Response(503)
+        await asyncio.Event().wait()
+
+    if mode == "storage":
+        async def stalled(*args):
+            await asyncio.Event().wait()
+        state.db.fetchrow.side_effect = stalled
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    response = client.post(CHAT, json={**BODY, "stream": mode == "stream"},
+                           headers={"x-tomato-pin-model": str(mode == "pinned").lower()})
+    trace = state.traces.get_nowait()
+    assert trace["id"] == response.headers["x-tomato-trace-id"]
+    assert trace["status"] == response.status_code and trace["latency_ms"] < 1000
+    if mode == "stream":
+        assert trace["outcome"] == "interrupted" and response.status_code == 200
+        assert "partial" in response.text and '"code": 504' in response.text
+        assert response.text.endswith("data: [DONE]\n\n") and response.text.count("[DONE]") == 1
+    else:
+        assert response.status_code == 504 and response.json()["error"]["code"] == 504
+    assert calls == {"fallback": [config.LITE]*3 + [config.SMALL], "pinned": [config.LITE],
+                     "stream": [config.LITE], "storage": []}[mode]
+
+
+@pytest.mark.parametrize("body,expected", [
+    ("private on tokens per minute (TPM): Limit 8,000, Used 8000", "unit=TPM limit=8,000"),
+    ('{"quotaId":"GenerateRequestsPerDayPerProject","quotaValue":"200","message":"private"}',
+     "unit=RequestsPerDay limit=200")])
+def test_safe_upstream_diagnostics(setup, caplog, body, expected):
+    client, state = setup
+    state.http = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda req: httpx.Response(429, headers={"Retry-After": "864"}, text=body)))
+    result = client.post(CHAT, json=BODY, headers={"x-tomato-pin-model": "true"})
+    assert result.headers["x-tomato-trace-id"] in caplog.text
+    assert f"provider=gemini model={config.LITE} upstream=429 {expected} retry_s=864" in caplog.text
+    assert "private" not in caplog.text
+
+
+def test_slow_cleanup_cannot_delay_timeout_or_send_again(monkeypatch):
+    from tomato import deadline
+
+    async def check():
+        release, closed = asyncio.Event(), asyncio.Event()
+        send = AsyncMock()
+
+        async def slow(scope, receive, forward):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await release.wait()
+                try:
+                    await forward({"type": "http.response.body", "body": b"late"})
+                finally:
+                    closed.set()
+
+        monkeypatch.setattr(deadline, "REQUEST_SECONDS", 1.05)
+        async with asyncio.timeout(1):
+            await deadline.Deadline(slow)({"type": "http"}, None, send)
+            assert send.await_args_list[0].args[0]["status"] == 504
+            release.set()
+            await closed.wait()
+            assert send.await_count == 2
+
+    asyncio.run(check())

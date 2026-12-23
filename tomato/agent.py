@@ -15,6 +15,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from .config import LITE
+from .deadline import Deadline
 from .limits import WINDOW
 from .validation import handlers
 
@@ -95,6 +96,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan, exception_handlers=handlers)
+app.add_middleware(Deadline)
 
 
 @app.get("/health")
