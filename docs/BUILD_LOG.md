@@ -368,3 +368,9 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Groq 429s now skip waits and same-model retries. If Gemini already failed, a second Groq model can still help because quotas are separate. Pinned calls return the error. Updated the grader, smoke checks and both routing guides.
 - The first timing test still had a faster 120B mean after the simulated slowdown. Increased that sample to exercise the crossover. Python 3.12 passed 248 local tests including mocked chaos in both directions. The 19 integration tests require Postgres and Redis and were excluded locally.
 - **What to check yourself** — Review older teams saved as cheapest. Compare the provider and fallback headers on auto requests with and without forced Gemini failure.
+
+## Classifier policy assertions
+
+- The first CI run passed 266 tests and failed one. The shared test provider assumed every classifier used Flash-Lite even for a best_quality team. Recorded classifier calls and asserted Flash for that team and Flash-Lite for the default eval team separately. Production routing was unchanged.
+- Railway deployed 9ac6001 to web, worker and agent. Both public health endpoints returned 200.
+- **What to check yourself** — Compare the classifier spend for a default eval team and a best_quality team with blocked topics.

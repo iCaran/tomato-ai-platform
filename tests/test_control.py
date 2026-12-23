@@ -23,7 +23,12 @@ def auth(key):
 
 
 @pytest.fixture
-def client(monkeypatch):
+def classifier_models():
+    return []
+
+
+@pytest.fixture
+def client(monkeypatch, classifier_models):
     monkeypatch.setenv("ADMIN_TOKEN", "test-admin")
     monkeypatch.setenv("ENABLE_EVAL_HOOKS", "true")
     monkeypatch.setenv("USD_INR", "100")
@@ -42,7 +47,7 @@ def client(monkeypatch):
             return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
         decision = body["messages"][0]["role"] == "system"
         if decision:
-            assert body["model"] == LITE
+            classifier_models.append(body["model"])
         answer = "ALLOW" if decision else "ok"
         return httpx.Response(200, json={"choices": [{"message": {"content": answer}}], "usage": usage})
 
@@ -51,7 +56,7 @@ def client(monkeypatch):
         yield test
 
 
-def test_team_keys_and_settings(client):
+def test_team_keys_and_settings(client, classifier_models):
     admin = auth("test-admin")
     name = secrets.token_hex(12)
     team = client.post(ADMIN, headers=admin, json={"name": name}).json()
@@ -75,12 +80,13 @@ def test_team_keys_and_settings(client):
     keys = client.get(url + "/keys", headers=admin).json()
     assert len(keys) == 2 and all(set(k) == {"id", "created_at"} for k in keys)
     assert client.post(CHAT, headers=auth(key["api_key"]), json=BODY).status_code == 200
+    assert classifier_models == [FLASH]
     assert client.delete(f"{url}/keys/{key['id']}", headers=admin).status_code == 204
     assert client.post(CHAT, headers=auth(key["api_key"]), json=BODY).status_code == 401
     assert client.post(CHAT, headers=auth(team["api_key"]), json=BODY).status_code == 200
 
 
-def test_eval_limits(client):
+def test_eval_limits(client, classifier_models):
     assert client.get("/api/eval/providers").json() == {"providers": ["gemini", "groq"]}
     assert app.state.eval_daily_inr == "50"
     for options, expected in [(None, (60, 100_000, 5)),
@@ -105,6 +111,7 @@ def test_eval_limits(client):
     row = client.portal.call(app.state.db.fetchrow, """SELECT spent_inr, used_tokens, blocked_topics
                        FROM teams WHERE is_eval AND rpm=1 ORDER BY id DESC LIMIT 1""")
     # One RPM slot covers both the Gemini classifier and the Gemini completion.
+    assert classifier_models == [LITE]
     assert tuple(row) == (Decimal("0.00560"), 40, ["sports"])
 
 
