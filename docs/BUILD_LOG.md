@@ -325,3 +325,10 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Missing vectors accounted for five semantic misses. A separate capped team (111) repeated the pair with hooks off. Both embedding calls returned 403 and its key was revoked. The original embedding errors were suppressed. The specific denial reason remains unknown. Kept the similarity threshold and provider credentials unchanged. One interrupted Gemini stream could not be reproduced with a direct replay. Two G2 seeds stopped at the output cap. The grader now verifies a warm hit before load and distinguishes interrupted traces from successful completions.
 - [219 tests](https://github.com/iCaran/tomato-ai-platform/actions/runs/51263616406) passed after the grader and diagnostic changes. Python 3.12 then passed 203 local tests with 18 integration tests deselected and [221 CI tests](https://github.com/iCaran/tomato-ai-platform/actions/runs/51264210744) passed on `e104fa4` including integration cases. Docker was unavailable locally.
 - **What to check yourself** — Review hosted Gemini embedding access and compare the three starred ledger attempts in the report with provider usage. The report preserves the original scores so future live runs can be compared directly.
+
+## Dashboard history and public home page
+
+- A fixed 24-hour filter hid older traffic and web had no root route. Added four windows, a seven-day default and a labeled fallback to the latest 100 requests. Included UTC dates and used trace IDs to break timestamp ties so totals and rows agree.
+- Added a public HTML index with the documented hosted demo login and links. Kept the login text static to avoid publishing deployment secrets. Demo permissions are unchanged.
+- Python 3.12 passed 204 local tests. Docker was unavailable, so the 19 integration tests including isolated dashboard history are left to CI.
+- **What to check yourself** — Open the home page in a private window, sign in as demo and compare a quiet hour with All time. Confirm the notice appears only when older requests replace an empty window.

@@ -4,6 +4,8 @@ Tomato gives product teams one OpenAI-compatible chat endpoint for Gemini and Gr
 
 ## Live URLs
 
+The [Tomato home page](https://web-production-06108bec.up.railway.app/) links to the dashboard, refund agent, gateway health and GitHub. It shows the public hosted demo login.
+
 [Refund desk](https://agent-production-90d2697b.up.railway.app/) · [Dashboard](https://web-production-06108bec.up.railway.app/dashboard) · [Prompt comparison](https://web-production-06108bec.up.railway.app/dashboard/runs/3) · [Gateway health](https://web-production-06108bec.up.railway.app/health) · [Agent health](https://agent-production-90d2697b.up.railway.app/health)
 
 The OpenAI SDK base URL is `https://web-production-06108bec.up.railway.app/v1`. Chat requires a team bearer key.
@@ -199,7 +201,9 @@ Web never assumes an exchange rate.
 2. Open /dashboard with HTTP Basic username demo (public password tomato-demo on the hosted instance). Select a trace ID for details. The public view uses numeric team IDs and excludes custom routes and chat text.
 3. Open a separate private window for username admin. This adds the redacted route and, for a final user text message, its character count and SHA-256 after redaction. Trace views are read-only. Admin can promote a prompt on a completed evaluation. Admin API writes still require ADMIN_TOKEN.
 
-The dashboard aggregates traces recorded for the last 24 hours. Errors include HTTP failures, blocks, limits and interrupted streams. Cache rate counts eligible lookups only. Spend includes holds present when the worker summed each recorded trace. Missing traces can leave dashboard totals below the ledger. The table shows up to 50 recent traces from that window. Open /dashboard/{trace_id} for older requests.
+Choose **1 hour**, **24 hours**, **7 days** (default) or **All time** and select **Apply**. The dashboard summarizes the full window and lists up to 50 recent traces. If the window is empty, a notice explains that the metrics, team spend and table use the 100 most recent requests across all time, or fewer if available. An empty database shows “No traces yet.” Open /dashboard/{trace_id} for older requests.
+
+Errors include HTTP failures, blocks, limits and interrupted streams. Cache rate counts eligible lookups only. Spend includes holds present when the worker summed each recorded trace. Missing traces can leave dashboard totals below the ledger.
 
 The gateway tries to queue one event when each chat handler exits. A full queue, failed publish or abrupt web exit can lose events. The worker claims pending entries after 30 seconds and deletes acknowledged entries from the single-group stream. Postgres deduplicates by trace ID. No automatic Postgres retention limit is configured.
 

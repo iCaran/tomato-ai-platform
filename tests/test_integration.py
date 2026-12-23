@@ -4,13 +4,43 @@ import os
 import secrets
 
 import asyncpg
+import httpx
 import pytest
 from dotenv import load_dotenv
 from fastapi.testclient import TestClient
 
-from tomato.web import app, apply_schema
+from tomato.web import app, apply_schema, configure_connection
 
 pytestmark = pytest.mark.integration
+
+
+def test_dashboard_windows(monkeypatch):
+    async def check():
+        # One connection keeps the temporary history isolated from other tests and the worker.
+        async with asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=1, max_size=1,
+                                       init=configure_connection) as pool:
+            monkeypatch.setattr(app.state, "db", pool, raising=False)
+            monkeypatch.setattr(app.state, "dashboard_demo_password", "public", raising=False)
+            await pool.execute("CREATE TEMP TABLE traces (LIKE public.traces)")
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                         auth=("demo", "public")) as client:
+                assert "No traces yet" in (await client.get("/dashboard")).text
+                await pool.execute("""INSERT INTO traces
+                    SELECT gen_random_uuid(), now() - interval '5 minutes' - n * interval '2 hours', 1, 200, n, 1, 1, false,
+                    '{"outcome":"ok","provider":"groq","cache":"hit","fallback":false}'
+                    FROM generate_series(1, 101) n""")
+                default = (await client.get("/dashboard")).text
+                assert 'value="7d" selected' in default and "Requests<b>83</b>" in default
+                for window, count in [("1h", 100), ("24h", 11), ("7d", 83), ("all", 101)]:
+                    html = (await client.get("/dashboard?window=" + window)).text
+                    assert f'value="{window}" selected' in html and f"Requests<b>{count}</b>" in html
+                    assert f"Team 1<td>{count}<td>₹{count}.000000" in html
+                    assert ("No traffic" in html) == (window == "1h")
+                    if window == "1h":
+                        assert html.count('<td><a href="/dashboard/') == 100
+                        assert "<td>1.0 ms<" in html and "<td>101.0 ms<" not in html
+
+    asyncio.run(check())
 
 
 def test_schema():

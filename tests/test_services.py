@@ -104,6 +104,18 @@ def test_web_health(monkeypatch, error):
         db.fetchval.assert_awaited_once()
         redis.ping.assert_awaited_once()
 
+def test_public_home(monkeypatch):
+    for name in ("dashboard_demo_password", "dashboard_admin_password", "admin_token", "gemini_api_key"):
+        monkeypatch.setattr(web.app.state, name, "private-value", raising=False)
+    response = TestClient(web.app).get("/")
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/html")
+    assert "<h1>Tomato</h1>" in response.text and "private-value" not in response.text
+    assert "read-only" in response.text and "<code>demo</code>" in response.text and "tomato-demo" in response.text
+    for url in ("/dashboard", "/health", "https://agent-production-90d2697b.up.railway.app/",
+                "https://github.com/iCaran/tomato-ai-platform"):
+        assert f'href="{url}"' in response.text
+
+
 def test_dashboard_roles(monkeypatch):
     from uuid import uuid4
 
@@ -119,6 +131,7 @@ def test_dashboard_roles(monkeypatch):
     client = TestClient(web.app)
     url = f"/dashboard/{trace_id}"
     assert client.get("/dashboard").status_code == 401
+    assert client.get("/dashboard?window=invalid", auth=("demo", "two")).status_code == 422
     assert client.get(url, auth=("admin","two")).status_code == 401
     demo = client.get(url, auth=("demo","two"))
     assert "groq" in demo.text and "private" not in demo.text and "EMAIL" not in demo.text

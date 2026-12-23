@@ -2,6 +2,10 @@
 
 One Python 3.12 image runs three FastAPI processes. Web serves the OpenAI-compatible gateway, admin API and server-rendered dashboard. The worker persists traces and evaluates prompts. The agent owns the mock refund workflow. Only web needs provider credentials. The worker starts prompt evaluations when `GATEWAY_BASE_URL` is set.
 
+Web serves public HTML at `GET /` with links to the dashboard, hosted refund agent, health endpoint and repository. The hosted demo login is static public text. The page never reads runtime credentials.
+
+`GET /dashboard` uses HTTP Basic with a read-only demo role. The `window` query accepts `1h`, `24h`, `7d` (default) or `all`. A read-only repeatable-read transaction computes metrics and spend for the whole window and lists its newest 50 traces. If a bounded window is empty, all three queries use the same latest 100 traces ordered by timestamp and ID, and the page labels the fallback when history exists.
+
 ```mermaid
 flowchart LR
     Client[Team client] -->|Bearer key| Web

@@ -1,5 +1,6 @@
 import secrets
 from html import escape
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -7,14 +8,15 @@ from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPBasic
 
 router = APIRouter(prefix="/dashboard")
-WINDOW = " FROM traces WHERE at >= now() - interval '24 hours'"
+WINDOWS = {"1h": "1 hour", "24h": "24 hours", "7d": "7 days", "all": "All time"}
+RECENT = " FROM (SELECT * FROM traces ORDER BY at DESC, id DESC LIMIT 100) recent"
 SUMMARY = """
     SELECT count(*) requests, percentile_cont(.5) WITHIN GROUP (ORDER BY latency_ms) p50,
            percentile_cont(.95) WITHIN GROUP (ORDER BY latency_ms) p95,
            count(*) FILTER (WHERE detail->>'outcome' <> 'ok') errors,
            count(*) FILTER (WHERE detail->>'cache' = 'hit') hits,
            count(*) FILTER (WHERE detail->>'cache' IN ('hit','miss')) lookups
-""" + WINDOW
+"""
 
 
 def login(request: Request, credentials=Depends(HTTPBasic(auto_error=False))):
@@ -44,6 +46,8 @@ def page(role, content):
     border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}}td,th{{padding:12px 16px;
     border-bottom:1px solid #eee}}a,.ok{{color:#00654f}}strong{{color:#b43822}}
     dl{{padding:20px;display:grid;grid-template-columns:30% 70%;gap:10px 0}}dd{{overflow-wrap:anywhere;margin:0}}
+    select{{padding:7px;border:1px solid #ccc;border-radius:6px;margin:0 6px}}
+    form{{margin-bottom:16px}}
     button{{background:#00654f;color:white;padding:8px 14px;border:0;border-radius:6px;cursor:pointer}}
     summary{{color:#00654f;cursor:pointer;margin:12px 0}}details article{{flex-basis:300px}}
     details p,.failures td{{white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top}}
@@ -63,20 +67,35 @@ def rate(n, total):
 
 
 @router.get("")
-async def dashboard(request: Request, role=Depends(login)):
+async def dashboard(request: Request, window: Literal["1h", "24h", "7d", "all"] = "7d", role=Depends(login)):
+    label = WINDOWS[window]
+    source = " FROM traces"
+    if window != "all":
+        source += f" WHERE at >= now() - interval '{label}'"
+        label = "Last " + label
+    notice = ""
     async with request.app.state.db.acquire() as db, db.transaction(isolation="repeatable_read", readonly=True):
-        stats = await db.fetchrow(SUMMARY)
+        stats = await db.fetchrow(SUMMARY + source)
+        if not stats["requests"] and window != "all":
+            source = RECENT
+            stats = await db.fetchrow(SUMMARY + source)
+            if stats["requests"]:
+                label = "Most recent requests"
+                notice = f"<p>No traffic in the last {WINDOWS[window]}. Showing up to 100 most recent requests.</p>"
         teams = await db.fetch("""SELECT team_id, count(*) requests, sum(cost_inr) spend,
-                                bool_or(reserved) held""" + WINDOW + " GROUP BY team_id ORDER BY spend DESC")
+                                bool_or(reserved) held""" + source + " GROUP BY team_id ORDER BY spend DESC")
         rows = await db.fetch("SELECT id, at, team_id, detail, latency_ms, status, cost_inr" +
-                              WINDOW + " ORDER BY at DESC LIMIT 50")
-    cards = [("Requests", stats["requests"], "Last 24 hours")]
+                              source + " ORDER BY at DESC, id DESC LIMIT $1", 100 if source == RECENT else 50)
+    cards = [("Requests", stats["requests"], label)]
     for key in ("p50", "p95"):
         value = stats[key]
         cards.append((key + " latency", f"{value:,.1f} ms" if value is not None else "—", "End to end"))
     cards.extend([("Error rate", rate(stats["errors"], stats["requests"]), "Includes blocks and limits"),
                   ("Cache hit rate", rate(stats["hits"], stats["lookups"]), f'{stats["lookups"]} lookups')])
-    html = "<h1>Last 24 hours</h1><section>" + "".join(
+    options = "".join(f'<option value="{key}"{" selected" if key == window else ""}>{title}</option>'
+                      for key, title in WINDOWS.items())
+    html = f"""<h1>{label}</h1><form method="get"><label>Window <select name="window">{options}</select></label>
+               <button>Apply</button></form>{notice}<section>""" + "".join(
         f"<article>{title}<b>{value}</b><small>{note}</small></article>" for title,value,note in cards)
     html += """</section><h2>Spend by team</h2><div><table><tr><th>Team<th>Requests<th>INR including holds</tr>"""
     for row in teams:
@@ -87,7 +106,7 @@ async def dashboard(request: Request, role=Depends(login)):
     for row in rows:
         d = row["detail"]
         html += f"""<tr><td><a href="/dashboard/{row['id']}">{str(row['id'])[:8]}</a>
-        <td>{row['at']:%H:%M:%S}<td>{team(row)}<td><strong class="{'ok' if d['outcome']=='ok' else ''}">
+        <td>{row['at']:%Y-%m-%d %H:%M:%S}<td>{team(row)}<td><strong class="{'ok' if d['outcome']=='ok' else ''}">
         {row['status']} · {escape(d['outcome'])}</strong><td>{escape(d['provider']) or '—'}
         {' · fallback' if d['fallback'] else ''}<td>{escape(d['cache'])}
         <td>{row['latency_ms']:,.1f} ms<td>₹{row['cost_inr']:.6f}</tr>"""

@@ -9,6 +9,7 @@ from pathlib import Path
 import asyncpg
 import httpx
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
@@ -78,6 +79,24 @@ app.include_router(prompts.router)
 app.include_router(dashboard.router)
 app.include_router(control.router)
 app.include_router(gateway.router)
+
+
+@app.get("/", response_class=HTMLResponse)
+async def home():
+    return """<!doctype html><html lang="en"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Tomato</title><style>
+    body{max-width:36rem;margin:10vh auto;padding:0 1.2rem;background:#f6f6f2;color:#202e29;
+    font:1.1rem/1.6 system-ui}h1{color:#b43822;letter-spacing:-.04em;margin:0}
+    nav{background:white;border:1px solid #dedfd9;border-radius:12px;padding:0 1.2rem}
+    a{color:#00654f;font-weight:600}small{display:block;color:#49564e}
+    </style><main><h1>Tomato</h1>
+    <p>Tomato gives teams one OpenAI-compatible gateway for Gemini and Groq with budgets, guardrails and request tracing.</p>
+    <nav><p><a href="/dashboard">Dashboard</a>
+    <small>Hosted read-only login · Username <code>demo</code> · Password <code>tomato-demo</code></small></p>
+    <p><a href="https://agent-production-90d2697b.up.railway.app/">Refund agent</a></p>
+    <p><a href="/health">Gateway health</a></p>
+    <p><a href="https://github.com/iCaran/tomato-ai-platform">GitHub repository</a></p></nav></main></html>"""
 
 
 @app.get("/health")
