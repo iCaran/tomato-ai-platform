@@ -7,6 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from tomato import limits
 from tomato.config import EMBED_DIM, EMBED_MODEL, EMBED_PREFIX, EMBED_URL, FLASH, LITE, SMALL
 from tomato.web import app
 
@@ -95,6 +96,31 @@ def test_eval_limits(client):
                        FROM teams WHERE is_eval AND rpm=1 ORDER BY id DESC LIMIT 1""")
     # One RPM slot covers both the Groq classifier and the Gemini completion.
     assert tuple(row) == (Decimal("0.00333"), 40, ["sports"])
+
+
+@pytest.mark.parametrize("maximum,age,period", [(200, 0, "hour"), (1000, 7200, "day")])
+def test_shared_eval_creation_limit(client, monkeypatch, maximum, age, period):
+    key = "test:teams:" + secrets.token_hex(12)
+    monkeypatch.setattr(limits, "TEAM_WINDOW_KEY", key)
+    redis = app.state.redis
+    call = client.portal.call
+    now = call(redis.time)[0]
+    try:
+        call(redis.zadd, key, {str(i): (now-age)*1000 for i in range(maximum-1)})
+        with ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(lambda i: client.post(EVAL, headers={
+                "X-Forwarded-For": f"192.0.2.{i}"}), range(4)))
+        assert sorted(r.status_code for r in results) == [200, 429, 429, 429]
+        for response in results:
+            if response.status_code == 429:
+                assert f"{maximum} per {period}" in response.json()["detail"]
+                assert 0 < int(response.headers["retry-after"]) <= (3600 if not age else 86400)
+        assert call(redis.zcard, key) == maximum
+        call(redis.zadd, key, {"0": (now-86401)*1000})
+        assert client.post(EVAL).status_code == 200
+        assert client.post(EVAL).status_code == 429
+    finally:
+        call(redis.delete, key)
 
 
 def test_team_route_settings(client):

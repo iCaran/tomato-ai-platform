@@ -142,6 +142,8 @@ The prior 0.95 cutoff alone would accept the changed month. With 0.98, three of 
 
 [GET /api/eval/providers](https://web-production-06108bec.up.railway.app/api/eval/providers) lists provider names. POST /api/eval/team returns only api_key. Optional fields are rpm (default 10, maximum 60), budget_inr (default 5, maximum 25) and blocked_topics. Turning the flag off hides both routes and disables issued eval keys.
 
+All callers share a rolling quota of 200 team creations per hour and 1,000 per 24 hours. HTTP 429 names the limiting window and returns `Retry-After` in seconds. Admin team creation is separate.
+
 Eval teams start with 20,000 lifetime tokens. Only single-choice text and local functions are allowed. Output is capped at 512 tokens and encoded requests at 16 KiB. Postgres reserves a conservative prompt estimate plus capped output against both team limits and EVAL_DAILY_INR (₹25 by default across all eval teams per UTC day). Reservations can reject requests near the limit. Successful calls settle at configured standard text prices using provider counts. Missing usage or an interrupted call can leave the full reservation charged. These limits use estimated costs. Actual provider billing can differ.
 
 ### Public grader

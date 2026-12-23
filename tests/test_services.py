@@ -42,6 +42,24 @@ def test_validation_privacy(monkeypatch, caplog):
     assert secret not in caplog.text
 
 
+def test_creation_limit_before_issuing_key(monkeypatch):
+    from tomato import control, limits
+
+    redis, create = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(control, "create", create)
+    monkeypatch.setattr(web.app.state, "redis", redis, raising=False)
+    monkeypatch.setattr(web.app.state, "enable_eval_hooks", True, raising=False)
+    client = TestClient(web.app)
+    redis.eval.return_value = [37, b"200 per hour"]
+    result = client.post("/api/eval/team")
+    assert result.status_code == 429 and result.headers["retry-after"] == "37"
+    assert "200 per hour" in result.json()["detail"]
+    assert redis.eval.call_args.args[1:3] == (1, limits.TEAM_WINDOW_KEY)
+    redis.eval.side_effect = RedisError()
+    assert client.post("/api/eval/team").status_code == 503
+    create.assert_not_awaited()
+
+
 def test_agent(monkeypatch):
     monkeypatch.setenv("GATEWAY_BASE_URL", "http://web:8000/")
     monkeypatch.setenv("AGENT_API_KEY", "test-only")

@@ -34,6 +34,8 @@ All three processes use the same [validation handler](tomato/validation.py). It 
 
 ## Data model
 
+Before creating a public eval team, web checks one Redis sorted set shared by all replicas and callers. A Lua script uses Redis time to atomically enforce 200 admissions per rolling hour and 1,000 per rolling day. It returns the longer wait if both limits bind. Redis failure stops creation with HTTP 503.
+
 Web applies [schema.sql](tomato/schema.sql) at startup. The services use plain SQL through asyncpg.
 
 The shared redactor masks provider key patterns and Bearer credentials before tracing. Web queues only a character count and SHA-256 of the redacted final user text as message metadata. Startup removes the legacy `prompt` field from trace JSON. A Postgres trigger strips it from delayed events, even if an older worker writes them during deployment.

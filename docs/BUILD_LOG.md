@@ -271,3 +271,9 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Redacted previews could retain private text and credential patterns. Added key and Bearer masking to the shared redactor. New traces carry the character count and SHA-256 of the redacted final user text. The admin view ignores old previews.
 - Startup deletes stored previews without hashing truncated strings. A database trigger covers late Redis events from older processes. Added tests for queued metadata, redaction, both dashboard roles, migration and late inserts.
 - **What to check yourself** — Check that `SELECT count(*) FROM traces WHERE detail ? 'prompt'` returns zero. Review backup retention separately and treat hashes as sensitive because short messages can be guessed.
+
+## Global eval team quota
+
+- Per-key RPM left public team creation unlimited. Added a shared Redis admission check before team and key insertion. Rolling windows avoid boundary bursts and allow up to 200 immediate creations when the daily quota permits. An admitted request consumes a slot even if its database transaction subsequently fails.
+- Added tests for concurrent callers competing for the last slot, expiry in both windows, retry headers and Redis failure. Rejected attempts consume no slot.
+- **What to check yourself** — In a disposable environment, compare the 429 retry interval with the oldest relevant admission. Avoid using up the hosted grader's quota.

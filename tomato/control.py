@@ -8,6 +8,7 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from . import limits
 from .config import ENDPOINTS
 
 router = APIRouter()
@@ -170,6 +171,7 @@ async def providers():
 @public.post("/team")
 async def eval_team(request: Request, options: EvalOptions = EvalOptions()):
     team = Team(name=f"eval-{uuid4()}", token_budget=20_000, **options.model_dump())
+    await limits.check_team_creation(request.app.state.redis, team.name)
     result = await create(request.app.state.db, team, True)
     return {"api_key": result["api_key"]}
 

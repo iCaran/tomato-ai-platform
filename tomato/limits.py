@@ -4,6 +4,7 @@ import json
 from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
+from redis.exceptions import RedisError
 
 from .config import EMBED_PREFIX, EMBED_USD_PER_MILLION, EVAL_MAX_TOKENS, prices
 
@@ -49,6 +50,38 @@ async def check_rpm(state, team, trace):
     retry = await state.redis.eval(WINDOW, 1, f"rpm:{team['key_id']}", team["rpm"], trace)
     if retry:
         raise HTTPException(429, "Key rpm exceeded", headers={"Retry-After": str(retry)})
+
+
+TEAM_WINDOW_KEY = "eval:team-creations"
+TEAM_WINDOW = """
+local t = redis.call('TIME')
+local now = t[1]*1000 + math.floor(t[2]/1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now-86400000)
+local retry, limit = 0, ''
+-- The Nth most recent admission must age out before another team fits.
+for _, window in ipairs({{200, 3600000, '200 per hour'}, {1000, 86400000, '1000 per day'}}) do
+    local score = redis.call('ZRANGE', KEYS[1], -window[1], -window[1], 'WITHSCORES')[2]
+    if score and score + window[2] - now > retry then
+        retry, limit = score + window[2] - now, window[3]
+    end
+end
+if retry > 0 then return {math.ceil(retry/1000), limit} end
+redis.call('ZADD', KEYS[1], now, ARGV[1])
+redis.call('EXPIRE', KEYS[1], 86400)
+return {0, ''}
+"""
+
+
+async def check_team_creation(redis, name):
+    try:
+        retry, limit = await redis.eval(TEAM_WINDOW, 1, TEAM_WINDOW_KEY, name)
+    except (RedisError, OSError):
+        raise HTTPException(503, "Eval team creation temporarily unavailable") from None
+    if retry:
+        if isinstance(limit, bytes):
+            limit = limit.decode()
+        raise HTTPException(429, f"Global eval team creation limit reached ({limit})",
+                            headers={"Retry-After": str(retry)})
 
 
 def rates(state, public):
