@@ -17,23 +17,23 @@ FastAPI validation failures return HTTP 422 with a generic message and top-level
 
 ## Feature status
 
-The [latest hosted run](docs/BUILD_LOG.md#live-grade-after-security-fixes) of [grade.py](scripts/grade.py) passed **35/36** checks. G2 stopped at the cache warm-up request. M7 verified 44 unique traces across seven teams. Public eval hooks are off.
+The [five consecutive hosted runs](docs/LIVE_GRADE.md) of [grade.py](scripts/grade.py) passed **165/180** checks. All 370 chat traces were available. The slowest exchange took 12.223 seconds. Public eval hooks are off. The results precede the follow-up grader and timeout changes.
 
 **Working** covers the checks listed below. **Partial** marks a failed check or incomplete [spec](docs/SPEC.md) coverage. **Not built** means the feature is absent. The grader lists manual checks separately.
 
 | Feature | Status | Evidence and limits |
 | --- | --- | --- |
 | Contract and team keys | Working | Health, provider list, team creation and bearer rejection passed during grading. |
-| M1 Chat, streams and tools | Working | Both forced failovers passed streamed tool calls and continuations in the latest run. |
+| M1 Chat, streams and tools | Partial | Both forced failovers passed 5/5. Gemini recovery passed 3/5 after real throttling. One separate Gemini stream was interrupted. |
 | M2 Routing and recovery | Working | Default cheapest routing and both forced failovers passed. Other policies and real breaker recovery need separate checks. |
 | M3 Limits | Working | INR, token and RPM checks passed. |
-| M4 Semantic cache | Working | Cold, replay, paraphrase and isolation checks passed. See the measured pairs below. |
-| M5 Guardrails | Working | Topic, PII, schema, repair and impossible-schema cases passed. Provider inputs and logs require private review. |
+| M4 Semantic cache | Partial | Exact hits passed 5/5. Semantic hits failed 5/5 because the cold entries lacked vectors. A separate hosted embedding probe returned 403 twice. |
+| M5 Guardrails | Partial | Both repair checks passed 4/5. Topic, PII, JSON Schema and impossible-schema checks passed 5/5. |
 | M6 Prompts and evaluations | Working | Live variables, missing-variable rejection and published comparison passed. Promotion is a manual check. |
-| M7 Traces and dashboard | Working | Dashboard and trace checks passed. The earlier hold for `647d94e1-c9ec-45d8-9404-ad2641206836` still needs separate review. |
+| M7 Traces and dashboard | Partial | Dashboard passed 5/5. Trace checks passed 3/5. Three new holds and the earlier hold for `647d94e1-c9ec-45d8-9404-ad2641206836` need billing review. |
 | M8 Refund desk | Working | Separate live tests covered duplicate refunds, review, rejection and trace links. |
 | G1 Admin UI | Partial | Admins can inspect traces and promote prompts. Team and key management use the API. |
-| G2 Concurrent streams | Partial | Ten uncached requests passed. The 50 cached streams did not start. Uncached p95 excluding provider time is unmeasured. |
+| G2 Concurrent streams | Partial | Ten uncached requests passed 5/5. The 50 cached streams passed 3/5, with two failed warm-ups. Uncached p95 excluding provider time is unmeasured. |
 | Bonus Hindi PII | Partial | The grader's mixed-script example passed. Dedicated Hindi handling was not built. |
 | Bonus MCP server | Not built | No MCP endpoint. |
 
@@ -164,6 +164,8 @@ Only single-choice text and local functions are allowed. Output defaults to 1,02
 The ten-request burst mixes uncached streams and ordinary completions. A separate burst replays 50 concurrent streams on a warmed key and reports nearest-rank p95 when the trace check passes with 50 cached load traces. This measures the cached path only. Measuring live provider overhead requires separate timing inside the gateway.
 
 ### Hosted concurrency results
+
+On `03d01f1`, all five ten-request bursts returned matching answers. In the three runs that reached the 50-stream burst, all replays matched with zero usage. Server p95 was 7,719.83 ms, 595.44 ms and 271.83 ms. The other two runs stopped at a Groq warm-up that reached 512 output tokens. [Timing and failure details](docs/LIVE_GRADE.md)
 
 On `a828667`, ten uncached requests finished in 1.78 seconds total with matching answers. G2 rejected an empty or incomplete warm-up answer before the cached burst. In the [earlier 36/36 run](docs/BUILD_LOG.md#public-rerun-and-accounting-evidence) on `f4c0063`, all 50 cached streams matched with zero usage. Their server p95 was **151.56 ms**. The target of under 50 ms p95 for 50 uncached streams excluding provider time remains unverified.
 
