@@ -83,3 +83,5 @@ The ASGI deadline wraps the entire web or agent HTTP exchange inside any chat tr
 The admin cache diagnostic compares the latest 50 stored rows per team using SQL lag within each scope and facts group. A missing vector or preceding row produces a null score. It exposes no content, hashes or vector values. Stored rows can include expired entries pending pruning.
 
 The public grader reads through the final byte under its own 40-second timeout. It distinguishes an explicit in-band stream error from an HTTP error when verifying trace outcomes. G2 verifies an exact hit before concurrent replay because a fallback response cannot populate the cache. Its p95 sample includes only the 50 streaming hits.
+
+Web, the agent, the worker’s evaluation client and the public grader use the same request budget in `tomato/config.py`. The worker applies it to one model and case invocation. A full comparison contains many such requests and can last longer.

@@ -12,7 +12,7 @@ from uuid import UUID
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tomato.config import LARGE, LITE, MODELS, SMALL
+from tomato.config import LARGE, LITE, MODELS, REQUEST_SECONDS, SMALL
 
 CHAT = "/v1/chat/completions"
 # The read-only public demo login published in the README. Never load local credentials.
@@ -44,7 +44,7 @@ class Failure(Exception):
 class GradeClient(httpx.AsyncClient):
     async def send(self, request, **kwargs):
         # HTTPX's read timeout resets for every chunk, including an endless stream.
-        async with asyncio.timeout(40):
+        async with asyncio.timeout(REQUEST_SECONDS):
             return await super().send(request, **kwargs)
 
 
@@ -507,7 +507,7 @@ async def main():
     if not url.host or url.userinfo or url.query or url.fragment or url.path != "/" or not (
             url.scheme == "https" or url.scheme == "http" and url.host in ("localhost", "127.0.0.1", "::1")):
         sys.exit("Set BASE_URL to an HTTPS gateway origin or local HTTP origin.")
-    async with GradeClient(base_url=origin, timeout=httpx.Timeout(40, connect=20)) as http:
+    async with GradeClient(base_url=origin, timeout=httpx.Timeout(REQUEST_SECONDS, connect=20)) as http:
         return await grade(http)
 
 

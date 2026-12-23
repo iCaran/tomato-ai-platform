@@ -311,3 +311,9 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - G2 used an open-ended prompt, then assumed any complete fallback could seed the cache. Two warm-ups exhausted 512 output tokens on Groq. Switched to a short prompt and verified one free exact replay before launching 50 requests. The verification request is excluded from stream timing. A failed seed or probe still fails G2.
 - Added a per-request 40-second grader deadline and sanitized chat metadata on failures. Python 3.12 passed 201 local tests with 18 integration cases deselected. Added tests for an endless read, interrupted traces, fallback warm-ups, missing hits and a complete burst.
 - **What to check yourself** — Confirm the next scheduled grade shows 50 stream hits in addition to the probe. Compare each failure with its gateway trace before treating a 200 as a successful completion.
+
+## Worker request budget
+
+- A final timeout audit found a separate 300-second HTTP client in the prompt worker. The worker and grader now use the gateway’s configured 40-second limit, including reading the body. A timed-out worker request records an error for the case instead of stopping the comparison.
+- Added a stalled evaluation test and a refund turn test where the second call exceeds the total window. Kept the shared constant in config so the grader remains usable with httpx alone.
+- **What to check yourself** — In a disposable environment, stall a pinned evaluation and confirm the comparison proceeds to the next case.

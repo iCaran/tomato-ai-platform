@@ -31,6 +31,21 @@ def client(monkeypatch):
         yield browser
 
 
+def test_deadline_stops_slow_tool_turn(client, monkeypatch):
+    from tomato import deadline
+    monkeypatch.setattr(deadline, "REQUEST_SECONDS", 1.15)
+    state = agent.app.state
+
+    async def slow(*args, **kwargs):
+        await asyncio.sleep(0.1)
+        return reply("check_refund_eligibility")
+
+    state.http.post.side_effect = slow
+    result = client.post("/chat", json={"message": "Refund #1001"})
+    assert result.status_code == 504 and state.http.post.await_count == 2
+    state.redis.set.assert_not_awaited()
+
+
 def test_chat(client):
     page = client.get("/")
     assert "Refund #1001" in page.text and "test-key" not in page.text

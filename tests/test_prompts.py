@@ -112,3 +112,16 @@ def test_worker_recognizes_long_delay():
     client = AsyncMock()
     client.post.return_value = httpx.Response(429, headers={"Retry-After": "864"})
     assert asyncio.run(evals.evaluate(client, "test", SMALL, "hello"))[1] == evals.QUOTA
+
+
+def test_worker_deadline_records_failed_case(monkeypatch):
+    async def stalled(*args, **kwargs):
+        await asyncio.Event().wait()
+
+    assert evals.REQUEST_SECONDS == 40
+    monkeypatch.setattr(evals, "REQUEST_SECONDS", 0.05)
+    client = AsyncMock()
+    client.post.side_effect = stalled
+    answer, error, ms, trace = asyncio.run(evals.evaluate(client, "test", SMALL, "hello"))
+    assert answer is trace is None and error == "Gateway request timed out" and ms < 1000
+    client.post.assert_awaited_once()

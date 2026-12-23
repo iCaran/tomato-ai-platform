@@ -6,7 +6,7 @@ from time import perf_counter
 import httpx
 
 from .control import issue
-from .config import MODELS
+from .config import MODELS, REQUEST_SECONDS
 from .prompts import STREAM, render
 
 QUOTA = "HTTP 429 (retry after more than a minute)"
@@ -17,11 +17,12 @@ async def evaluate(client, key, model, text):
     start = perf_counter()
     trace = answer = error = None
     try:
-        response = await client.post("/v1/chat/completions", headers={
-            "Authorization": f"Bearer {key}", "Cache-Control": "no-store",
-            "X-Tomato-Pin-Model": "true", "X-Tomato-Route": "prompt-eval"},
-            json={"model": model, "temperature": 0, "max_tokens": 512,
-                  "messages": [{"role": "user", "content": text}]})
+        async with asyncio.timeout(REQUEST_SECONDS):
+            response = await client.post("/v1/chat/completions", headers={
+                "Authorization": f"Bearer {key}", "Cache-Control": "no-store",
+                "X-Tomato-Pin-Model": "true", "X-Tomato-Route": "prompt-eval"},
+                json={"model": model, "temperature": 0, "max_tokens": 512,
+                      "messages": [{"role": "user", "content": text}]})
         trace = response.headers.get("x-tomato-trace-id")
         if response.is_error:
             error = f"HTTP {response.status_code}"
@@ -34,6 +35,8 @@ async def evaluate(client, key, model, text):
             answer = response.json()["choices"][0]["message"]["content"]
             if not isinstance(answer, str):
                 answer, error = None, "No text"
+    except (TimeoutError, httpx.TimeoutException):
+        error = "Gateway request timed out"
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         error = "Gateway request failed"
     return answer, error, (perf_counter()-start)*1000, trace
@@ -88,7 +91,7 @@ async def process(db, client):
 
 
 async def drain(db, redis, consumer):
-    async with httpx.AsyncClient(base_url=os.environ["GATEWAY_BASE_URL"], timeout=300) as client:
+    async with httpx.AsyncClient(base_url=os.environ["GATEWAY_BASE_URL"], timeout=REQUEST_SECONDS) as client:
         while True:
             if not await process(db, client):
                 await redis.xread({STREAM: "$"}, block=5000)

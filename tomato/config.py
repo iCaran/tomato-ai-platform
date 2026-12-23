@@ -3,6 +3,8 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 
+REQUEST_SECONDS = 40
+
 # https://ai.google.dev/gemini-api/docs/openai
 # https://console.groq.com/docs/openai
 ENDPOINTS = {

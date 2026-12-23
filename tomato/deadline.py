@@ -5,7 +5,7 @@ import json
 
 from fastapi.responses import JSONResponse
 
-REQUEST_SECONDS = 40
+from .config import REQUEST_SECONDS
 
 
 class Deadline:
