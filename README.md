@@ -120,24 +120,18 @@ New teams start with `cache_threshold=0.98` and `cache_ttl=3600` seconds. Existi
 
 GET `/api/admin/teams/{id}` returns cumulative `cache_hits`, `cache_lookups` and `cache_hit_rate` (hits divided by eligible lookups, zero before the first lookup). Bypasses do not enter the denominator. Run `python scripts/smoke.py --cache-only` with BASE_URL and ADMIN_TOKEN to verify two new teams live.
 
-#### Ten measured cosine similarities
+#### Semantic cache comparison
 
-Run `python -m scripts.cache_scores` with GEMINI_API_KEY. These are raw cosines from two independent Gemini calls per row, before any gate. [Model, price and sources](tomato/config.py) · [Measurement script](scripts/cache_scores.py)
+[See all 60 pairs and the available Gemini cosines](docs/CACHE_SCORES.md). This sample is small. It includes 30 paraphrases and five near-misses each for numbers, IDs, dates, negations, names and intent changes.
 
-| First text | Second text | Cosine | Expected at 0.98 |
-| --- | --- | ---: | --- |
-| How long do refunds take? | How long does a refund take? | 0.980980 | Hit |
-| What is your return policy? | What's your return policy? | 0.989984 | Hit |
-| How do I reset my password? | How can I reset my password? | 0.982720 | Hit |
-| Can I return a damaged item? | Can I send back a damaged product? | 0.975972 | Miss, paraphrase |
-| Explain the refund policy for order 123. | Explain the refund policy for order 124. | 0.938995 | Miss, number |
-| Cancel my order. | Don't cancel my order. | 0.885416 | Miss, negation |
-| Is coupon SAVE-A valid? | Is coupon SAVE-B valid? | 0.949338 | Miss, ID |
-| Can I return it by May 12? | Can I return it by June 12? | 0.973081 | Miss, date |
-| How do I change my shipping address? | How do I change my billing address? | 0.906697 | Miss, different intent |
-| What is your return policy? | What is your return policy? | 1.000000 | Miss, different teams |
+| Design | Correct hits confirmed | Wrong hits confirmed | Unresolved paraphrases | Unresolved near-misses |
+| --- | ---: | ---: | ---: | ---: |
+| A, ordered text and cosine > 0.98 | 3 | 0 | 4 | 0 |
+| B, fact sets and cosine > 0.95 | 4 | 0 | 26 | 4 |
 
-The prior 0.95 cutoff alone would accept the changed month. With 0.98, three of four paraphrases clear the cutoff and the changed month falls below it. The team and fact gates still apply at any setting. This small synthetic sample is a starting point. Evaluate more pairs from the team's own domain before relaxing the default.
+A remains the default for new teams, including public eval teams. Its gate rejects all 30 near-misses. B accepts more of the measured paraphrases but relies on cosine for one-word intent changes. Four such decisions are still open. Gemini returned HTTP 403 after two pairs. Seven other scores come from the earlier run. The 51 missing cosines prevent a full comparison.
+
+Run `python -m scripts.cache_scores` with `GEMINI_API_KEY` to measure or resume. The [script](scripts/cache_scores.py) rules out any design with a wrong hit, then chooses the most correct hits. It keeps A on a tie.
 
 ### Public eval
 

@@ -55,6 +55,7 @@ def test_team_keys_and_settings(client):
     admin = auth("test-admin")
     name = secrets.token_hex(12)
     team = client.post(ADMIN, headers=admin, json={"name": name}).json()
+    assert team["cache_threshold"] == 0.98
     assert client.post(ADMIN, headers=admin, json={"name": name}).status_code == 409
     url = f"{ADMIN}/{team['id']}"
     assert client.get(url, headers=auth(team["api_key"])).status_code == 401
@@ -85,9 +86,9 @@ def test_eval_limits(client):
                               (dict(rpm=1000, token_budget=500_000, budget_inr=100), (120, 100_000, 25))]:
         response = client.post(EVAL, json=options)
         assert response.status_code == 200
-        row = client.portal.call(app.state.db.fetchrow, """SELECT rpm, token_budget, budget_inr
+        row = client.portal.call(app.state.db.fetchrow, """SELECT rpm, token_budget, budget_inr, cache_threshold
             FROM teams WHERE is_eval ORDER BY id DESC LIMIT 1""")
-        assert tuple(row) == expected
+        assert tuple(row) == (*expected, 0.98)
     assert client.post(EVAL, json={"rpm": 0}).status_code == 422
     blocked = client.post(EVAL, json={"blocked_topics": ["test"]}).json()
     denied = client.post(CHAT, headers=auth(blocked["api_key"]), json=BODY)

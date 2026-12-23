@@ -8,8 +8,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from scripts.cache_scores import PAIRS
-from tomato import cache, config, control, gateway, limits, routing, web
+from scripts.cache_pairs import NEAR_MISSES, PARAPHRASES
+from scripts.cache_scores import cases, decisions, fact_sets
+from tomato import cache, config, gateway, guards, limits, routing, web
 
 TEAM = dict(id=1, policy="cheapest", cache_ttl=60, cache_threshold=0.98, is_eval=False)
 CHAT = "/v1/chat/completions"
@@ -31,10 +32,33 @@ def test_partition():
     for body, text in [(a, "A"), (b, "B")]:
         body["messages"].insert(0, {"role": "system", "content": text})
     assert cache.partition(TEAM, a, CHAT) != cache.partition(TEAM, b, CHAT)
-    assert control.Settings().cache_threshold == 0.98
 
 
-@pytest.mark.parametrize("pair", PAIRS[4:9] + [
+def test_comparison_sample():
+    assert len(PARAPHRASES) == sum(map(len, NEAR_MISSES.values())) == 30
+    assert len({frozenset((a, b)) for _, a, b in cases()}) == 60
+    for category, a, b in cases():
+        assert a != b
+        for text in (a, b):
+            assert guards.redact(text) == text
+            assert cache.partition(TEAM, request(text), CHAT)
+        # The looser gate deliberately leaves plain intent words to cosine.
+        assert (fact_sets(a) == fact_sets(b)) == (category in ("Paraphrase", "Intent"))
+
+
+def test_comparison_rules():
+    pair = PARAPHRASES[0]
+    assert decisions(*pair, 0.95) == (False, False)
+    assert decisions(*pair, 0.98) == (False, True)
+    assert decisions(*pair, 0.981) == (True, True)
+    assert decisions(*NEAR_MISSES["Intent"][0], 1) == (False, True)
+    assert fact_sets("Send 10 to 20") == fact_sets("Send 20 to 10")
+    assert fact_sets("Visit Paris and London") == fact_sets("Visit London then Paris")
+    assert fact_sets("Use id a") != fact_sets("Use id the")
+    assert fact_sets("don't cancel") == fact_sets("don’t cancel")
+
+
+@pytest.mark.parametrize("pair", [pair for pairs in NEAR_MISSES.values() for pair in pairs] + [
     ("Send 10 to 20", "Send 20 to 10"), ("Use +5", "Use -5"), ("Use 1.20", "Use 1.21"),
     ("Return by 2026-12-25", "Return by 2026-12-26"), ("Ship Monday", "Ship Tuesday"),
     ("Check ticket ABC", "Check ticket abc"), ("Use id a", "Use id the"),

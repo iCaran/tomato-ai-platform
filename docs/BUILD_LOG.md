@@ -332,3 +332,11 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Added a public HTML index with the documented hosted demo login and links. Kept the login text static to avoid publishing deployment secrets. Demo permissions are unchanged.
 - Python 3.12 passed 204 local tests. Docker was unavailable, so the 19 integration tests including isolated dashboard history are left to CI.
 - **What to check yourself** — Open the home page in a private window, sign in as demo and compare a quiet hour with All time. Confirm the notice appears only when older requests replace an empty window.
+
+## Semantic cache comparison
+
+- Built a [60-pair table](CACHE_SCORES.md) and a resumable Gemini comparison. The 30 paraphrases and 30 near-misses use 111 distinct prompts. Reuse vectors across repeated prompts so both gates see identical scores. Added tests for strict cutoffs, date and ID changes, intent changes, interrupted runs, the published table and both team creation paths.
+- Gemini returned four usable vectors, then repeated HTTP 403 errors citing billing and region. A batch attempt also returned 429. Neither smaller batches nor slower retries completed the run. Saved successful vectors in an ignored local file. The table labels seven scores from the previous run separately. 51 cosines remain missing.
+- A rejects all 30 near-misses by ordered text. B rejects 25 by facts, and the previous shipping/billing score rules out one more. Four intent changes remain unresolved. Left the 0.98 default in place, including for eval teams. The sample is small and there is no complete comparison yet. Exact replay and bypass rules are unchanged.
+- Python 3.12 passed 236 local tests. Docker was unavailable, so 19 integration tests were deselected locally.
+- **What to check yourself** — Confirm the Gemini project can use embeddings from the intended region. Rerun `python -m scripts.cache_scores` with working access and inspect rows 57–60 before changing the default.

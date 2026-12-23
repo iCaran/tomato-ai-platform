@@ -2,5 +2,7 @@
 .venv*/
 __pycache__/
 .pytest_cache/
+.cache-scores.json
+.cache-scores.tmp
 .env.*
 !.env.example

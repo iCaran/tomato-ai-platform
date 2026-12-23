@@ -36,6 +36,14 @@ All three processes use the same [validation handler](tomato/validation.py). It 
 5. Reported usage settles the chat reservation. Upstream 4xx responses release it at zero cost. Missing usage can leave a hold. The client sees the final answer's usage. The ledger also includes auxiliary attempts, so compare the trace with all its ledger rows before investigating a discrepancy.
 6. When the chat handler exits, even on error, web tries to queue a trace locally. A publisher writes to Redis Streams. The worker aggregates ledger rows, inserts the trace, then acknowledges and deletes the event. Pending messages can be reclaimed after 30 seconds. A duplicate insert is harmless because the trace ID is unique.
 
+## Semantic cache selection
+
+New admin and public eval teams share the `Team` default of 0.98, also set in SQL. Existing thresholds are preserved. After an exact miss, pgvector requires cosine strictly above the team's threshold and equality of an ordered text digest. That digest strips limited filler and normalizes “refunds”, preserving both order and ordinary intent words. An unavailable embedding leaves the exact path usable. The [eligibility and bypass rules](README.md#m4-cache) apply before either lookup.
+
+The [offline comparison](docs/CACHE_SCORES.md) also evaluates 0.95 with equality of five sets covering numbers, IDs, dates, negations and capitalised names. This allows different wording but loses order and negation scope. For example, swapping the source and destination numbers can preserve both sets of facts. The two gates use the same cosine for each pair. Any wrong hit disqualifies a design before counting correct hits.
+
+The sample is small and incomplete. The ordered gate rejects all 30 near-misses. Four intent changes still need Gemini scores to evaluate the alternative, so the facts-only gate remains in the benchmark.
+
 ## Data model
 
 Before creating a public eval team, web checks one Redis sorted set shared by all replicas and callers. A Lua script uses Redis time to atomically enforce 200 admissions per rolling hour and 1,000 per rolling day. It returns the longer wait if both limits bind. Redis failure stops creation with HTTP 503.
