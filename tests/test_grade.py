@@ -120,3 +120,74 @@ def test_bad_hooks_report_failure_without_leaking_or_calling_private_routes(caps
         if path not in {"/health", "/api/eval/team", "/api/eval/providers",
                         grade.CHAT, "/dashboard", "/dashboard/runs"}:
             assert path.startswith("/dashboard/") and UUID(path.removeprefix("/dashboard/"))
+
+
+@pytest.mark.parametrize("fallback,hit,expected", [(True, False, 1), (False, False, 2), (False, True, 52)])
+def test_cached_burst_requires_verified_hit(fallback, hit, expected):
+    requests = []
+    make_stream = stream
+
+    async def ask(text, *, model, owner, stream, store):
+        requests.append(stream)
+        assert text == "Reply with only OK." and owner == "load" and store
+        cached = len(requests) > 1 and hit
+        headers = {"x-tomato-model": model, "x-tomato-provider": "gemini",
+                   "x-tomato-cache": "hit" if cached else "miss", "x-tomato-fallback": str(fallback).lower()}
+        msg = {"role": "assistant", "content": "OK"}
+        usage = {k: 0 if cached else v for k, v in USAGE["usage"].items()}
+        choice = {"finish_reason": "stop", "index": 0}
+        if stream:
+            r = make_stream({"choices": [{**choice, "delta": msg}]}, {"choices": [], "usage": usage})
+            r.headers.update(headers)
+            return r
+        return httpx.Response(200, headers=headers, json={"model": model, "object": "chat.completion",
+                              "id": "test", "choices": [{**choice, "message": msg}], "usage": usage})
+
+    if hit:
+        asyncio.run(grade.cached_burst(ask))
+    else:
+        with pytest.raises(grade.Failure):
+            asyncio.run(grade.cached_burst(ask))
+    assert len(requests) == expected and sum(requests) == (50 if hit else 0)
+
+
+def test_interrupted_stream_fails_completion_but_matches_interrupted_trace():
+    r = stream(START, {"error": {"code": 502}})
+    trace = str(uuid4())
+    r.headers["x-tomato-trace-id"] = trace
+    r.extensions["stream"] = True
+    with pytest.raises(grade.Failure, match="SSE error"):
+        grade.completion(r, stream=True)
+
+    async def check(outcome):
+        fields = {"Trace ID": trace, "HTTP status": 200, "Fallback": True, "Provider": "gemini",
+                  "Model": grade.LITE, "Outcome": outcome, "Streaming": True, "Cache": "miss",
+                  "Latency": "12 ms", "Tokens": 100, "INR": 0.1, "Includes hold": True}
+        html = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in fields.items())
+        transport = httpx.MockTransport(lambda req: httpx.Response(200, text=html))
+        async with grade.GradeClient(base_url="https://test", transport=transport) as client:
+            return await grade.trace_details(client, r)
+    assert asyncio.run(check("interrupted"))["Includes hold"] == "True"
+    with pytest.raises(grade.Failure, match="disagrees"):
+        asyncio.run(check("ok"))
+
+
+def test_grade_timeout_includes_reading_body(monkeypatch):
+    timeout = asyncio.timeout
+    def short(seconds):
+        assert seconds == 40
+        return timeout(0.05)
+    monkeypatch.setattr(grade.asyncio, "timeout", short)
+
+    class Endless(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"partial"
+            await asyncio.Event().wait()
+
+    async def run():
+        transport = httpx.MockTransport(lambda req: httpx.Response(200, stream=Endless()))
+        async with grade.GradeClient(base_url="https://test", transport=transport) as client:
+            await client.get("/test")
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(run())

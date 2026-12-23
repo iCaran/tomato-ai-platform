@@ -275,3 +275,5 @@ POST /chat accepts `{"message":"Refund #1001"}`. Keep the visitor cookie between
 ### Request deadlines
 
 Web and the refund agent allow 40 seconds per HTTP request. All attempts, fallback, backoff, tool turns within the request and SSE delivery share that budget. After 39 seconds of work, the server cancels it and uses the remaining second for HTTP 504 or an SSE error with code 504 and `[DONE]` if streaming already began. Network transit outside the service is separate. Chat attempts with unknown usage keep their holds.
+
+The grader caps each HTTP exchange at 40 seconds including streamed bodies. Failures include sanitized request details. An SSE error fails the completion check. M7 checks for an interrupted trace in that case. Before G2 starts 50 replays, a short warm-up and a separate zero-usage hit must succeed. Neither warm-up contributes to stream p95.

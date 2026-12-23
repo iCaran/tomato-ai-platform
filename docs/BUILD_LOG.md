@@ -304,3 +304,10 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - The public database endpoint would not accept the configured TLS connection. Added bounded read-only cache diagnostics behind the existing admin guard and a pgvector integration assertion covering visibility, scope and score. Embedding errors previously fell back silently to exact caching. The gateway now logs only the exception class, status, trace and configured model.
 - Two Gemini attempts hit the new 10-second timeout during the live series. Increased the per-read allowance to 20 seconds to reduce premature retries while keeping the shared deadline. The connection timeout stays at 10 seconds. A cancelled attempt with unknown cost still keeps its reservation.
 - **What to check yourself** — Compare the admin cache timestamps and embedded flags with trace times before entries expire. Check provider billing before reconciling any hold.
+
+## Live grader fixes
+
+- The grader interpreted every 200 trace as successful, including a stream with an explicit error. The completion still fails. M7 now checks for an interrupted outcome on those streams and still requires a settled ledger for complete answers.
+- G2 used an open-ended prompt, then assumed any complete fallback could seed the cache. Two warm-ups exhausted 512 output tokens on Groq. Switched to a short prompt and verified one free exact replay before launching 50 requests. The verification request is excluded from stream timing. A failed seed or probe still fails G2.
+- Added a per-request 40-second grader deadline and sanitized chat metadata on failures. Python 3.12 passed 201 local tests with 18 integration cases deselected. Added tests for an endless read, interrupted traces, fallback warm-ups, missing hits and a complete burst.
+- **What to check yourself** — Confirm the next scheduled grade shows 50 stream hits in addition to the probe. Compare each failure with its gateway trace before treating a 200 as a successful completion.

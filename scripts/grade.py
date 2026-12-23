@@ -41,6 +41,13 @@ class Failure(Exception):
     """Only controlled diagnostics are safe to display."""
 
 
+class GradeClient(httpx.AsyncClient):
+    async def send(self, request, **kwargs):
+        # HTTPX's read timeout resets for every chunk, including an endless stream.
+        async with asyncio.timeout(40):
+            return await super().send(request, **kwargs)
+
+
 def require(ok, reason):
     if not ok:
         raise Failure(reason)
@@ -66,6 +73,8 @@ def parse_stream(r):
     for frame in frames[:-2]:
         require(frame.startswith("data:"), "bad SSE event")
         chunk = json.loads(frame[5:])
+        if "error" in chunk:
+            r.extensions["interrupted"] = True
         require("error" not in chunk and chunk["object"] == "chat.completion.chunk", "SSE error")
         chunks.append(chunk)
     require(len(chunks) >= 2 and chunks[-1]["choices"] == [], "missing final usage event")
@@ -115,6 +124,7 @@ def completion(r, stream=False, tool=False, cache="miss"):
                 and fn["name"] == "lookup" and json.loads(fn["arguments"]) == {"id": 3},
                 "expected lookup(3)")
     else:
+        require(finish != "length", "output token limit reached")
         require(finish == "stop" and (message["content"] or "").strip(), "empty or incomplete answer")
     p, c, total = (usage[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens"))
     require(all(type(n) is int and n >= 0 for n in (p, c, total)) and
@@ -156,8 +166,10 @@ async def trace_details(http, r):
     expected = {"Trace ID": trace, "HTTP status": str(r.status_code),
                 "Fallback": str(h["x-tomato-fallback"] == "true"),
                 "Provider": h["x-tomato-provider"] or "—", "Model": h["x-tomato-model"] or "—"}
+    interrupted = r.extensions.get("interrupted", False)
     if r.is_success:
-        expected.update({"Outcome": "ok", "Streaming": str(r.extensions["stream"])})
+        expected.update({"Outcome": "interrupted" if interrupted else "ok",
+                         "Streaming": str(r.extensions["stream"])})
     if h["x-tomato-cache"] == "hit":
         expected["Cache"] = "hit"
     else:
@@ -165,7 +177,7 @@ async def trace_details(http, r):
     require(all(d[k] == v for k, v in expected.items()), "trace disagrees with response")
     tokens, cost = int(d["Tokens"]), float(d["INR"])
     require(d["Latency"].endswith(" ms") and float(d["Latency"][:-3]) >= 0, "bad latency")
-    if r.is_success:
+    if r.is_success and not interrupted:
         paid = r.extensions.get("tokens")
         require(d["Includes hold"] == "False", f"outstanding hold, trace tokens={tokens}, INR={cost}")
         if paid is not None:
@@ -191,6 +203,23 @@ async def comparison(http):
     raise Failure("no complete scored v1/v2 comparison with two models")
 
 
+async def cached_burst(chat):
+    # A fallback answer is deliberately never cached. Verify a zero-cost hit
+    # before launching what could otherwise become 50 paid misses.
+    async def ask(stream=False):
+        return await chat("Reply with only OK.", model=LITE, owner="load", stream=stream, store=True)
+
+    seed = await ask()
+    answer = completion(seed)["content"]
+    require(seed.headers["x-tomato-fallback"] == "false", "warm-up used uncached fallback")
+    require(completion(await ask(), cache="hit")["content"] == answer, "warm-up replay mismatch")
+    batch = await asyncio.gather(*(ask(True) for _ in range(50)), return_exceptions=True)
+    for r in batch:
+        if isinstance(r, Exception):
+            raise r
+        require(completion(r, True, cache="hit")["content"] == answer, "bad replay")
+
+
 async def grade(http):
     results, records, keys = [], [], {}
     providers = []
@@ -198,12 +227,20 @@ async def grade(http):
     @contextmanager
     def check(label):
         evidence = []
+        start = len(records)
         try:
             yield evidence
         except Exception as exc:
             # HTTP exceptions and parser errors can include raw credentials or PII.
             results.append(False)
             print("FAIL", label, *evidence, str(exc) if isinstance(exc, Failure) else type(exc).__name__)
+            for response in records[start:]:
+                h = response.headers
+                trace = h.get("x-tomato-trace-id", "")
+                model = h.get("x-tomato-model")
+                provider = h.get("x-tomato-provider")
+                print("  HTTP", response.status_code, "trace", trace if re.fullmatch("[0-9a-f-]{36}", trace) else "-",
+                      "provider", provider if provider in PRIMARY else "-", "model", model if model in MODELS else "-")
         else:
             results.append(True)
             print("PASS", label, *evidence)
@@ -420,14 +457,7 @@ async def grade(http):
                 require(f"TEST{i}" in msg["content"].upper(), "mixed up concurrent replies")
             out.append("10 matching replies")
         with check("G2 50 parallel cached SSE streams") as out:
-            seed = await chat(q, model=LITE, owner="load", store=True)
-            answer = completion(seed)["content"]
-            batch = await asyncio.gather(*(chat(q, model=LITE, owner="load", stream=True, store=True)
-                                           for _ in range(50)), return_exceptions=True)
-            for r in batch:
-                if isinstance(r, Exception):
-                    raise r
-                require(completion(r, True, cache="hit")["content"] == answer, "bad replay")
+            await cached_burst(chat)
             out.append("50/50 identical, zero usage, [DONE]")
 
     with check("M6 public comparison") as out:
@@ -459,7 +489,7 @@ async def grade(http):
                 if owner in keys:
                     require(teams.setdefault(owner, detail["Team"]) == detail["Team"]
                             and re.fullmatch(r"Team \d+", detail["Team"]), "wrong trace team")
-                if owner == "load" and detail["Cache"] == "hit":
+                if owner == "load" and r.extensions["stream"] and detail["Cache"] == "hit":
                     times.append(float(detail["Latency"][:-3]))
         require(not errors, f"{len(errors)} trace errors: " + " / ".join(errors[:5]))
         require(len(set(teams.values())) == len(teams), "shared team across keys")
@@ -477,7 +507,7 @@ async def main():
     if not url.host or url.userinfo or url.query or url.fragment or url.path != "/" or not (
             url.scheme == "https" or url.scheme == "http" and url.host in ("localhost", "127.0.0.1", "::1")):
         sys.exit("Set BASE_URL to an HTTPS gateway origin or local HTTP origin.")
-    async with httpx.AsyncClient(base_url=origin, timeout=httpx.Timeout(180, connect=20)) as http:
+    async with GradeClient(base_url=origin, timeout=httpx.Timeout(40, connect=20)) as http:
         return await grade(http)
 
 
