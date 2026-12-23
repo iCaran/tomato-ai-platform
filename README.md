@@ -17,7 +17,7 @@ FastAPI validation failures return HTTP 422 with a generic message and top-level
 
 ## Feature status
 
-The [latest recorded hosted run](docs/BUILD_LOG.md#load-test-rollback) of [grade.py](scripts/grade.py) passed **34/36** checks. G2 returned an incomplete answer and M7 found an outstanding reservation on a successful request. The preceding run also scored 34/36, with an SSE error and a trace mismatch.
+The [latest hosted run](docs/BUILD_LOG.md#live-grade-after-security-fixes) of [grade.py](scripts/grade.py) passed **35/36** checks. G2 stopped at the cache warm-up request. M7 verified 44 unique traces across seven teams. Public eval hooks are off.
 
 **Working** covers the checks listed below. **Partial** marks a failed check or incomplete [spec](docs/SPEC.md) coverage. **Not built** means the feature is absent. The grader lists manual checks separately.
 
@@ -26,14 +26,14 @@ The [latest recorded hosted run](docs/BUILD_LOG.md#load-test-rollback) of [grade
 | Contract and team keys | Working | Health, provider list, team creation and bearer rejection passed during grading. |
 | M1 Chat, streams and tools | Working | Both forced failovers passed streamed tool calls and continuations in the latest run. |
 | M2 Routing and recovery | Working | Default cheapest routing and both forced failovers passed. Other policies and real breaker recovery need separate checks. |
-| M3 Limits | Working | INR, token and RPM checks passed. The unresolved hold is covered under M7. |
+| M3 Limits | Working | INR, token and RPM checks passed. |
 | M4 Semantic cache | Working | Cold, replay, paraphrase and isolation checks passed. See the measured pairs below. |
 | M5 Guardrails | Working | Topic, PII, schema, repair and impossible-schema cases passed. Provider inputs and logs require private review. |
 | M6 Prompts and evaluations | Working | Live variables, missing-variable rejection and published comparison passed. Promotion is a manual check. |
-| M7 Traces and dashboard | Partial | The demo dashboard passed. The trace check failed on a hold for `647d94e1-c9ec-45d8-9404-ad2641206836`. |
+| M7 Traces and dashboard | Working | Dashboard and trace checks passed. The earlier hold for `647d94e1-c9ec-45d8-9404-ad2641206836` still needs separate review. |
 | M8 Refund desk | Working | Separate live tests covered duplicate refunds, review, rejection and trace links. |
 | G1 Admin UI | Partial | Admins can inspect traces and promote prompts. Team and key management use the API. |
-| G2 Concurrent streams | Partial | Ten uncached requests passed. The 50-stream cached check failed. Uncached p95 excluding provider time is unmeasured. |
+| G2 Concurrent streams | Partial | Ten uncached requests passed. The 50 cached streams did not start. Uncached p95 excluding provider time is unmeasured. |
 | Bonus Hindi PII | Partial | The grader's mixed-script example passed. Dedicated Hindi handling was not built. |
 | Bonus MCP server | Not built | No MCP endpoint. |
 
@@ -164,7 +164,7 @@ The ten-request burst mixes uncached streams and ordinary completions. A separat
 
 ### Hosted concurrency results
 
-In the [earlier 36/36 run](docs/BUILD_LOG.md#public-rerun-and-accounting-evidence) on `f4c0063`, ten uncached requests finished in 5.40 seconds total. All 50 cached streams matched with zero usage. Their server p95 was **151.56 ms**. The latest G2 check returned an incomplete answer. The target of under 50 ms p95 for 50 uncached streams excluding provider time remains unverified.
+On `a828667`, ten uncached requests finished in 1.78 seconds total with matching answers. G2 rejected an empty or incomplete warm-up answer before the cached burst. In the [earlier 36/36 run](docs/BUILD_LOG.md#public-rerun-and-accounting-evidence) on `f4c0063`, all 50 cached streams matched with zero usage. Their server p95 was **151.56 ms**. The target of under 50 ms p95 for 50 uncached streams excluding provider time remains unverified.
 
 ## Railway
 

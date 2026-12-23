@@ -284,3 +284,10 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - The grader's 20,000-token denial case would fit the new default. It now creates a separate team with that explicit budget and keeps the original request and 429 assertion. Raised the concurrency fixture's remaining funds to fit one larger reservation. Added tests for defaults, over-limit and smaller settings, persisted values and provider output limits.
 - Python 3.12 passed 189 local tests with 18 integration cases deselected. Docker is unavailable locally. Railway provider discovery was already open at the start, so the hooks were disabled during patching. Discovery then returned 404 and web health returned 200.
 - **What to check yourself** — Compare a new team's limits with older teams and monitor daily spend and outstanding holds. Check both hook routes after the grading window.
+
+## Live grade after security fixes
+
+- [GitHub Actions](https://github.com/iCaran/tomato-ai-platform/actions/runs/51258395942) passed 207 tests on `a828667`, including migration, Redis and concurrency cases. Railway deployed the revision to all three processes. The live refund endpoint returned a sanitized 422 for synthetic invalid input.
+- Set Railway web to `EVAL_DAILY_INR=50` and enabled eval hooks. Provider discovery returned 200. One live run of `scripts/grade.py` passed 35/36 with seven persistent eval teams. Both forced failovers, the three budget and rate checks, ten parallel uncached requests in 1.78 seconds and all 44 trace checks passed.
+- G2 reported an empty or incomplete answer. The grader recorded 44 requests, which places the failure at warm-up before the 50 cached streams. No cached p95 was measured. The cause remains open. Disabled hooks immediately after the run. Web health returned 200 and both provider discovery and team creation returned 404.
+- **What to check yourself** — Review the warm-up finish reason and token usage against provider records before repeating the load test. The grader explicitly requests 512 output tokens. The elevated 1,024-token cap leaves that smaller request unchanged.
