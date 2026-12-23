@@ -99,6 +99,7 @@ Pass `Authorization: Bearer <ADMIN_TOKEN>` to all routes below. Missing server c
 | Method and path | Result |
 | --- | --- |
 | GET /api/admin/breakers | Per-provider state, recent failure count, probe activity and recent mean latency by model in milliseconds |
+| POST /api/admin/temporary-gemini-check | Temporary admin billing check. Sends fixed chat and embedding requests directly to Gemini and returns sanitized diagnostics. |
 | POST /api/admin/teams | Accepts name and optional settings. Returns team, key_id and api_key. |
 | GET /api/admin/teams?after=0 | Up to 100 teams in ID order |
 | GET or PATCH /api/admin/teams/{id} | Read team or update any subset of settings |

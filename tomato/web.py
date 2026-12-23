@@ -17,6 +17,7 @@ from . import control, gateway, routing, tracing, dashboard, prompts
 from .config import EVAL_DAILY_INR
 from .deadline import Deadline
 from .validation import handlers
+from .temporary_probe import diagnostic
 
 
 async def apply_schema(conn, agent_key):
@@ -79,6 +80,7 @@ app.include_router(prompts.router)
 app.include_router(dashboard.router)
 app.include_router(control.router)
 app.include_router(gateway.router)
+app.post("/api/admin/temporary-gemini-check", include_in_schema=False)(diagnostic)
 
 
 @app.get("/", response_class=HTMLResponse)
