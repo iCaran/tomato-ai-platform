@@ -19,8 +19,27 @@ def test_launch(monkeypatch, service, port):
     monkeypatch.setattr(__main__.uvicorn, "run", launch)
     for expected in [port, 9090]:
         __main__.main()
-        launch.assert_called_with(f"tomato.{service}:app", host="0.0.0.0", port=expected)
+        launch.assert_called_with(f"tomato.{service}:app", host="0.0.0.0", port=expected, access_log=False)
         monkeypatch.setenv("PORT", "9090")
+
+
+def test_validation_privacy(monkeypatch, caplog):
+    monkeypatch.setattr(web.app.state, "admin_token", "admin", raising=False)
+    client = TestClient(web.app, headers={"Authorization": "Bearer admin"})
+    url = "/api/admin/teams"
+    secret = "private-sentinel"
+    responses = [
+        (client.post(url, json={"name": secret, "rpm": secret, secret: secret,
+                                "route_policies": {secret: secret}}), ["body", "route_policies", "rpm"]),
+        (client.post(url, content='{"name": "private-sentinel"'), ["body"]),
+        (client.get(url, params={"after": secret}), ["after"]),
+        (client.get(f"{url}/{secret}"), ["team_id"]),
+        (TestClient(agent.app).post("/chat", json={"message": [secret]}), ["message"]),
+    ]
+    for response, fields in responses:
+        assert response.status_code == 422
+        assert response.json() == {"detail": "Invalid request", "fields": fields}
+    assert secret not in caplog.text
 
 
 def test_agent(monkeypatch):

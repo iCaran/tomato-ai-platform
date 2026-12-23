@@ -14,6 +14,7 @@ from redis.exceptions import RedisError
 
 from . import control, gateway, routing, tracing, dashboard, prompts
 from .config import EVAL_DAILY_INR
+from .validation import handlers
 
 
 async def apply_schema(conn, agent_key):
@@ -69,7 +70,7 @@ async def lifespan(app):
                 yield
 
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(lifespan=lifespan, exception_handlers=handlers)
 app.add_middleware(tracing.TraceRequests)
 app.include_router(prompts.router)
 app.include_router(dashboard.router)

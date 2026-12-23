@@ -23,6 +23,8 @@ flowchart LR
 
 ## Request path
 
+All three processes use the same [validation handler](tomato/validation.py). It discards submitted values, nested keys and validator messages without logging the exception. The shared launcher disables Uvicorn access logs because request targets include query strings.
+
 1. Web assigns a trace ID and resolves the bearer key digest to a team. It expands a named prompt if present, redacts sensitive input and applies a rolling Redis limit once per key per request. Blocked topics trigger a keyword check and, on a miss, a classifier. An inconclusive classification stops the request.
 2. For eligible single-turn text, web checks a team-scoped exact key first. A semantic lookup uses a Gemini embedding, matching facts, expiry and a similarity threshold. A hit can replay as server-sent events (SSE) with zero chat usage. Tool conversations bypass this path.
 3. A known model selects the preferred route. Otherwise the route override or team policy ranks models. Before each paid chat attempt, web locks the team row, checks token and INR limits, records a reservation and commits. The lock is released before the network call. On the hosted instance, public eval hooks are enabled during the competition's automated evaluation. Each public team has a ₹5 default chat budget (₹25 maximum) and 20,000 tokens. Chat reservations and byte-based embedding allowances share a UTC daily limit across public teams (`EVAL_DAILY_INR`, ₹25 by default). Embedding allowances stay in `eval_spend` and do not enter the team chat ledger.

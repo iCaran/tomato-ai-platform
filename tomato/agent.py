@@ -16,6 +16,7 @@ from redis.exceptions import RedisError
 
 from .config import LITE
 from .limits import WINDOW
+from .validation import handlers
 
 # Paid rupees and days since delivery. None means still on the road.
 ORDERS = {str(i): pair for i, pair in enumerate([
@@ -93,7 +94,7 @@ async def lifespan(app):
         yield
 
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(lifespan=lifespan, exception_handlers=handlers)
 
 
 @app.get("/health")

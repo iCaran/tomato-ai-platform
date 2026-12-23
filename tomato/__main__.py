@@ -13,7 +13,7 @@ def main():
     service = parser.parse_args().service
     load_dotenv()
     port = int(os.getenv("PORT", PORTS[service]))
-    uvicorn.run(f"tomato.{service}:app", host="0.0.0.0", port=port)
+    uvicorn.run(f"tomato.{service}:app", host="0.0.0.0", port=port, access_log=False)
 
 
 if __name__ == "__main__":

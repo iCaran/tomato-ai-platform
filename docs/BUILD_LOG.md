@@ -259,3 +259,9 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - **Hosted evaluation** — Public hooks are enabled during the competition's automated evaluation. Each public team defaults to ₹5 with a ₹25 maximum and 20,000 tokens. Chat reservations and embedding allowances share a UTC daily limit. Railway lists `EVAL_DAILY_INR` but hides its value, so the docs identify ₹25 as the code default.
 - **Checks** — Both health URLs, the refund desk, provider discovery, the demo dashboard and run 3 returned HTTP 200. Discovery listed Gemini and Groq. Python 3.12 passed 179 tests with 16 integration tests deselected. No new paid grade or load run.
 - **What to check yourself** — Confirm the configured daily limit in Railway, reconcile the outstanding hold with provider records and try the same mock refund twice. Record personal observations in the empty README section.
+
+## Validation privacy
+
+- FastAPI could echo input in 422 responses and Uvicorn logged the full request target. All services now return a generic error with field names and run with access logging off. Unknown keys collapse to `body` because callers control their spelling.
+- Added regression checks for malformed JSON, extra and nested keys, path and query values, refund input and service launch arguments.
+- **What to check yourself** — Send a synthetic invalid request and inspect both the response and platform logs. Railway's own request logging is separate.

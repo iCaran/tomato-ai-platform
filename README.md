@@ -8,6 +8,8 @@ Tomato gives product teams one OpenAI-compatible chat endpoint for Gemini and Gr
 
 The OpenAI SDK base URL is `https://web-production-06108bec.up.railway.app/v1`. Chat requires a team bearer key.
 
+FastAPI validation failures return HTTP 422 with a generic message and top-level field names. Unknown fields and malformed JSON are reported as `body`. The services disable Uvicorn access logging to keep query strings out of logs.
+
 ## Demo logins
 
 - The refund desk needs no login. Try **Refund #1001** twice with the same visitor cookie.

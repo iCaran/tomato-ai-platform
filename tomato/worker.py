@@ -11,6 +11,7 @@ from redis.exceptions import ResponseError
 
 from . import evals
 from .tracing import STREAM
+from .validation import handlers
 
 GROUP = "postgres"
 INSERT = """
@@ -79,7 +80,7 @@ async def lifespan(app):
             await task
 
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(lifespan=lifespan, exception_handlers=handlers)
 
 
 @app.get("/health")
