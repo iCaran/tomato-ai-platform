@@ -90,8 +90,6 @@ These are proposed tests and changes for higher traffic.
 
 ### Deadline and diagnostics
 
-The temporary admin billing check uses the web process's Gemini client and key. It compares authenticated tags of the last four characters and returns only a match flag, response metadata and sanitized errors. The fixed provider probes bypass team routing and cache writes. A 403 on embeddings in either environment adds one 768-dimensional Embedding 001 probe.
-
 The ASGI deadline wraps the entire web or agent HTTP exchange inside any chat tracing. At 39 seconds it cancels the handler, prevents late sends during cleanup and budgets the final second for a timeout response. A committed SSE response keeps HTTP 200 with an interrupted trace. Web allows 10 seconds to connect and 20 seconds between chat reads within that budget. Provider errors, embedding failures and failed trace delivery log the trace ID. Chat 429 diagnostics include recognized quota units, numeric limits and retry seconds when present, without logging the error body.
 
 The admin cache diagnostic compares the latest 50 stored rows per team using SQL lag within each scope and facts group. A missing vector or preceding row produces a null score. It exposes no content, hashes or vector values. Stored rows can include expired entries pending pruning.

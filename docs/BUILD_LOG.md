@@ -340,3 +340,10 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - A rejects all 30 near-misses by ordered text. B rejects 25 by facts, and the previous shipping/billing score rules out one more. Four intent changes remain unresolved. Left the 0.98 default in place, including for eval teams. The sample is small and there is no complete comparison yet. Exact replay and bypass rules are unchanged.
 - Python 3.12 passed 236 local tests. Docker was unavailable, so 19 integration tests were deselected locally.
 - **What to check yourself** — Confirm the Gemini project can use embeddings from the intended region. Rerun `python -m scripts.cache_scores` with working access and inspect rows 57–60 before changing the default.
+
+## Gemini access after billing was enabled
+
+- The previous 15 RPM chat limit and embedding 403 prompted a direct check. Existing diagnostics omit provider messages, so a temporary admin-only route ran fixed requests with the web process's Gemini key. An unauthenticated POST returned 401. The local run used the key from `.env`. Only the last four characters were compared using keyed hashes. They matched.
+- Railway web and the local machine each made one `gemini-3.5-flash-lite` chat call and one `gemini-embedding-2` call. All four returned HTTP 200 with no error status or message. Both chats returned text and both vectors had 768 dimensions. Neither embedding returned 403, so the conditional `gemini-embedding-001` probe was skipped.
+- Removed the temporary route and tests after the check. No provider settings, routing or cache changes remain. One chat call per environment cannot measure the current RPM limit or establish the cause of the earlier failures.
+- **What to check yourself** — Review the project's active tier and chat RPM limit in Google AI Studio before another load test.
