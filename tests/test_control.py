@@ -309,6 +309,11 @@ def test_pgvector_cache(client):
     assert saved["used_tokens"] == 15
     ask(q, owner=other)
     ask("Please explain your return policy.")
+    assert client.get(url + "/cache", headers=auth(team["api_key"])).status_code == 401
+    entries = client.get(url + "/cache", headers=admin).json()
+    assert len(entries) == 2 and all(e["embedded"] for e in entries)
+    assert all(set(e) == {"created_at", "embedded", "previous_similarity"} for e in entries)
+    assert [e["previous_similarity"] for e in entries] == [0, None]
     for text in ["order 123", "order 124", "cancel", "don't cancel", "coupon A", "coupon B",
                  "return by May 12", "return by June 12"]:
         ask(text)

@@ -107,7 +107,7 @@ def test_no_unsafe_writes(client, result):
 
 
 @pytest.mark.parametrize("broken", [False, True])
-def test_stream_write_requires_success(client, broken):
+def test_stream_write_requires_success(client, broken, caplog):
     def handler(req):
         if str(req.url) == config.EMBED_URL:
             raise httpx.ReadTimeout("embed offline")
@@ -119,6 +119,8 @@ def test_stream_write_requires_success(client, broken):
     state = web.app.state
     state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     r = client.post(CHAT, json=request(stream=True))
+    assert r.headers["x-tomato-trace-id"] in caplog.text
+    assert config.EMBED_MODEL in caplog.text and "ReadTimeout" in caplog.text and "embed offline" not in caplog.text
     assert ('"error"' in r.text) == broken
     writes = [args.args[-1] for args in state.db.execute.await_args_list if "INSERT" in args.args[0]]
     assert writes == ([] if broken else ["alphabeta"])

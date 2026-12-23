@@ -1,6 +1,7 @@
 """Reuse completed text answers within a team's compatible requests."""
 
 import json
+import logging
 import math
 import re
 import time
@@ -77,7 +78,7 @@ ACTIVE = """team_id=$1 AND scope=$2 AND expires_at > now()
             AND created_at > now() - $4::int * interval '1 second'"""
 
 
-async def lookup(state, team, body, route):
+async def lookup(state, team, body, route, trace_id=None):
     key = partition(team, body, route)
     if not key:
         return None, None
@@ -89,8 +90,12 @@ async def lookup(state, team, body, route):
         if (not row and team["cache_threshold"] < 1 and state.gemini_api_key
                 and await limits.allow_embedding(state, team, text)):
             # An unavailable embedding service still permits exact reuse.
-            with suppress(httpx.HTTPError, ValueError, TypeError, IndexError, KeyError, OverflowError):
+            try:
                 vector = json.dumps(await embed(state.http, state.gemini_api_key, text))
+            except (httpx.HTTPError, ValueError, TypeError, IndexError, KeyError, OverflowError) as exc:
+                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else "-"
+                logging.warning("trace=%s provider=gemini model=%s upstream=%s embedding=%s",
+                                trace_id, EMBED_MODEL, status, type(exc).__name__)
             if vector:
                 row = await state.db.fetchrow(
                     f"""SELECT model, answer FROM chat_cache WHERE {ACTIVE} AND facts=$3

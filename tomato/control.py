@@ -135,6 +135,21 @@ async def usage(request: Request, team_id: int, trace_id: UUID):
     return [dict(row) for row in rows]
 
 
+@private.get("/{team_id}/cache")
+async def cache_diagnostics(request: Request, team_id: int):
+    # Limit the window before comparing vectors. Never return the text, hashes or vectors.
+    rows = await request.app.state.db.fetch("""
+        WITH recent AS (
+            SELECT created_at, scope, facts, embedding FROM chat_cache
+            WHERE team_id=$1 ORDER BY created_at DESC LIMIT 50
+        )
+        SELECT created_at, embedding IS NOT NULL AS embedded,
+               1 - (embedding <=> lag(embedding) OVER (
+                   PARTITION BY scope, facts ORDER BY created_at)) AS previous_similarity
+        FROM recent ORDER BY created_at DESC""", team_id)
+    return [dict(row) for row in rows]
+
+
 @private.patch("/{team_id}")
 async def update(request: Request, team_id: int, changes: Settings):
     fields = changes.model_dump(exclude_unset=True)

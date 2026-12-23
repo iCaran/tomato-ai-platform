@@ -259,7 +259,7 @@ async def dispatch(state, body, team, headers, chaos, route="", bypass=False, tr
     if not bypass and not chaos and not topics:
         if team["is_eval"] and team.get("cache_ttl"):
             limits.bound(dict(body))
-        key, hit = await cache.lookup(state, team, original, route)
+        key, hit = await cache.lookup(state, team, original, route, headers["x-tomato-trace-id"])
         if trace is not None and (key or hit):
             trace["cache"] = "hit" if hit else "miss"
     if hit:

@@ -298,3 +298,9 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Upstream failures and trace delivery warnings now carry trace IDs. Rate-limit logging extracts only known units, counts and numeric retry delays. This keeps provider text and credentials out of the logs. Simulated failures skip upstream logging.
 - Added tests for stalls during authentication, provider fallback, pinned backoff, an active stream, slow cleanup and redacted quota logging. Docker is unavailable locally.
 - **What to check yourself** — Compare interrupted stream traces and outstanding holds with upstream usage. A timeout cannot establish whether an upstream provider billed the attempt.
+
+## Investigating hosted cache misses and retries
+
+- The public database endpoint would not accept the configured TLS connection. Added bounded read-only cache diagnostics behind the existing admin guard and a pgvector integration assertion covering visibility, scope and score. Embedding errors previously fell back silently to exact caching. The gateway now logs only the exception class, status, trace and configured model.
+- Two Gemini attempts hit the new 10-second timeout during the live series. Increased the per-read allowance to 20 seconds to reduce premature retries while keeping the shared deadline. The connection timeout stays at 10 seconds. A cancelled attempt with unknown cost still keeps its reservation.
+- **What to check yourself** — Compare the admin cache timestamps and embedded flags with trace times before entries expire. Check provider billing before reconciling any hold.

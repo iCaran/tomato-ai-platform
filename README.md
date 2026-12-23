@@ -101,6 +101,7 @@ Pass `Authorization: Bearer <ADMIN_TOKEN>` to all routes below. Missing server c
 | GET /api/admin/teams?after=0 | Up to 100 teams in ID order |
 | GET or PATCH /api/admin/teams/{id} | Read team or update any subset of settings |
 | GET /api/admin/teams/{id}/usage/{trace_id} | Chat attempts, token counts, exchange rates, INR and reservation flags for that trace |
+| GET /api/admin/teams/{id}/cache | Last 50 stored entries with timestamps, embedding availability and similarity to the preceding entry with matching scope and facts in this window |
 | GET or POST /api/admin/teams/{id}/keys | List IDs and timestamps or issue a new key |
 | DELETE /api/admin/teams/{id}/keys/{key_id} | Revoke a key, including the initial key |
 
