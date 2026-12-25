@@ -395,3 +395,9 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - The README still described disabled hooks and a pending order-status check. Updated the hosted caps and 11 Jan timeline, separated final and historical results and kept earlier failures visible because one passing run cannot establish reliability.
 - ARCHITECTURE.md matched the recorded deployment. Python 3.12 passed 252 local tests with 19 integration tests deselected. Used the recorded final run without rerunning the live grader.
 - **What to check yourself** — Review the feature ratings and monitor shared eval spend until results.
+
+## Dashboard error rates
+
+- The old card counted deliberate policy rejections as errors. Split final failures and local rejections into two rates with counts. Used the last usage settlement to identify upstream 4xx because budget checks can run after provider selection. A later budget refusal after a zero-token rejection remains ambiguous.
+- Retried the edit with UTF-8 after Windows decoding failed. Python 3.12 passed 252 tests locally with 19 integration tests deselected. Added mixed and empty dashboard cases for Postgres CI. Left gateway and demo permissions unchanged. Skipped the live grader.
+- **What to check yourself** — Compare the two cards with recent traces and inspect any throttled retries alongside their ledger records.

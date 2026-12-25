@@ -6,6 +6,8 @@ Web serves public HTML at `GET /` with links to the dashboard, hosted refund age
 
 `GET /dashboard` uses HTTP Basic with a read-only demo role. The `window` query accepts `1h`, `24h`, `7d` (default) or `all`. A read-only repeatable-read transaction computes metrics and spend for the whole window and lists its newest 50 traces. If a bounded window is empty, all three queries use the same latest 100 traces ordered by timestamp and ID, and the page labels the fallback when history exists.
 
+Server error rate and Rejected by policy share the full window or fallback denominator. Each trace counts once. Server errors include 5xx (including failed output schema repair), interrupted streams and upstream 4xx. Other 4xx count as policy rejections, including invalid input schemas. For 400, 413, 422 and 429, the dashboard infers upstream rejection from a settled zero-token final ledger attempt, excluding explicit topic blocks. Provider selection precedes budget checks, so a provider name alone cannot distinguish these cases. A local refusal after an upstream zero-token rejection can still look like a provider failure because traces lack a final rejection source.
+
 ```mermaid
 flowchart LR
     Client[Team client] -->|Bearer key| Web

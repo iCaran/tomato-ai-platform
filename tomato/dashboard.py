@@ -9,13 +9,24 @@ from fastapi.security import HTTPBasic
 
 router = APIRouter(prefix="/dashboard")
 WINDOWS = {"1h": "1 hour", "24h": "24 hours", "7d": "7 days", "all": "All time"}
-RECENT = " FROM (SELECT * FROM traces ORDER BY at DESC, id DESC LIMIT 100) recent"
+RECENT = " FROM (SELECT * FROM traces ORDER BY at DESC, id DESC LIMIT 100) traces"
 SUMMARY = """
     SELECT count(*) requests, percentile_cont(.5) WITHIN GROUP (ORDER BY latency_ms) p50,
            percentile_cont(.95) WITHIN GROUP (ORDER BY latency_ms) p95,
-           count(*) FILTER (WHERE detail->>'outcome' <> 'ok') errors,
+           count(*) FILTER (WHERE server_error) errors,
+           count(*) FILTER (WHERE status BETWEEN 400 AND 499 AND NOT server_error) rejected,
            count(*) FILTER (WHERE detail->>'cache' = 'hit') hits,
            count(*) FILTER (WHERE detail->>'cache' IN ('hit','miss')) lookups
+    FROM (SELECT status, latency_ms, detail, CASE
+        WHEN status BETWEEN 500 AND 599 OR detail->>'outcome' = 'interrupted' THEN true
+        -- Provider selection precedes budget checks. Upstream 4xx settle at zero tokens.
+        WHEN status IN (400, 413, 422, 429) AND detail->>'outcome' <> 'blocked' THEN
+            coalesce((SELECT NOT u.reserved AND u.prompt_tokens = 0 AND u.completion_tokens = 0
+                      FROM request_usage u
+                      WHERE u.team_id = traces.team_id AND u.trace_id = traces.id
+                      ORDER BY u.id DESC LIMIT 1), false)
+        ELSE false END AS server_error
+        {source}) classified
 """
 
 
@@ -75,10 +86,10 @@ async def dashboard(request: Request, window: Literal["1h", "24h", "7d", "all"] 
         label = "Last " + label
     notice = ""
     async with request.app.state.db.acquire() as db, db.transaction(isolation="repeatable_read", readonly=True):
-        stats = await db.fetchrow(SUMMARY + source)
+        stats = await db.fetchrow(SUMMARY.format(source=source))
         if not stats["requests"] and window != "all":
             source = RECENT
-            stats = await db.fetchrow(SUMMARY + source)
+            stats = await db.fetchrow(SUMMARY.format(source=source))
             if stats["requests"]:
                 label = "Most recent requests"
                 notice = f"<p>No traffic in the last {WINDOWS[window]}. Showing up to 100 most recent requests.</p>"
@@ -90,7 +101,8 @@ async def dashboard(request: Request, window: Literal["1h", "24h", "7d", "all"] 
     for key in ("p50", "p95"):
         value = stats[key]
         cards.append((key + " latency", f"{value:,.1f} ms" if value is not None else "—", "End to end"))
-    cards.extend([("Error rate", rate(stats["errors"], stats["requests"]), "Includes blocks and limits"),
+    cards.extend([("Server error rate", rate(stats["errors"], stats["requests"]), f'{stats["errors"]} failures'),
+                  ("Rejected by policy", rate(stats["rejected"], stats["requests"]), f'{stats["rejected"]} requests'),
                   ("Cache hit rate", rate(stats["hits"], stats["lookups"]), f'{stats["lookups"]} lookups')])
     options = "".join(f'<option value="{key}"{" selected" if key == window else ""}>{title}</option>'
                       for key, title in WINDOWS.items())

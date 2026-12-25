@@ -24,7 +24,25 @@ def test_dashboard_windows(monkeypatch):
             await pool.execute("CREATE TEMP TABLE traces (LIKE public.traces)")
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
                                          auth=("demo", "public")) as client:
-                assert "No traces yet" in (await client.get("/dashboard")).text
+                empty = (await client.get("/dashboard")).text
+                assert "No traces yet" in empty
+                assert "Server error rate<b>—" in empty and "Rejected by policy<b>—" in empty
+                await pool.execute("CREATE TEMP TABLE request_usage (LIKE public.request_usage)")
+                await pool.execute("""INSERT INTO traces
+                    SELECT gen_random_uuid(), now(), 1, code, n, 0, 0, false,
+                           jsonb_build_object('outcome', outcome, 'provider', 'groq', 'cache', 'miss', 'fallback', false)
+                    FROM (VALUES (1,401,'error'), (2,400,'blocked'), (3,400,'error'),
+                                 (4,429,'limited'), (5,429,'limited'), (6,502,'error'),
+                                 (7,200,'interrupted'), (8,429,'limited'), (9,400,'error'), (10,200,'ok'))
+                         sample(n,code,outcome)""")
+                await pool.execute("""INSERT INTO request_usage
+                    (id,trace_id,team_id,key_id,model,prompt_tokens,completion_tokens,usd_inr,cost_inr,reserved)
+                    SELECT latency_ms::bigint,id,1,1,'test',CASE WHEN latency_ms=5 THEN 10 ELSE 0 END,
+                           0,1,0,false FROM traces WHERE latency_ms IN (5,8,9,10)""")
+                mixed = (await client.get("/dashboard")).text
+                assert "Server error rate<b>40.0%</b><small>4 failures" in mixed
+                assert "Rejected by policy<b>50.0%</b><small>5 requests" in mixed
+                await pool.execute("TRUNCATE pg_temp.traces")
                 await pool.execute("""INSERT INTO traces
                     SELECT gen_random_uuid(), now() - interval '5 minutes' - n * interval '2 hours', 1, 200, n, 1, 1, false,
                     '{"outcome":"ok","provider":"groq","cache":"hit","fallback":false}'

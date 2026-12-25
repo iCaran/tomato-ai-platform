@@ -210,7 +210,7 @@ Web never assumes an exchange rate.
 
 Choose **1 hour**, **24 hours**, **7 days** (default) or **All time** and select **Apply**. The dashboard summarizes the full window and lists up to 50 recent traces. If the window is empty, a notice explains that the metrics, team spend and table use the 100 most recent requests across all time, or fewer if available. An empty database shows “No traces yet.” Open /dashboard/{trace_id} for older requests.
 
-Errors include HTTP failures, blocks, limits and interrupted streams. Cache rate counts eligible lookups only. Spend includes holds present when the worker summed each recorded trace. Missing traces can leave dashboard totals below the ledger.
+**Server error rate** counts 5xx responses, provider failures and interrupted streams, including HTTP 200 interruptions. **Rejected by policy** counts local 4xx responses such as authentication, budget, rate limit, blocked topic and request schema rejections. Both percentages use all requests in the selected window or fallback sample. A successful retry counts as success. Cache rate counts eligible lookups only. Spend includes holds present when the worker summed each recorded trace. Missing traces can leave dashboard totals below the ledger.
 
 The gateway tries to queue one event when each chat handler exits. A full queue, failed publish or abrupt web exit can lose events. The worker claims pending entries after 30 seconds and deletes acknowledged entries from the single-group stream. Postgres deduplicates by trace ID. No automatic Postgres retention limit is configured.
 
