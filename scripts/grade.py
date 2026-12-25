@@ -22,6 +22,11 @@ PRIMARY = {"gemini": LITE, "groq": SMALL}
 TOOL = {"type": "function", "function": {
     "name": "lookup", "description": "Look up an order.",
     "parameters": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}}}
+LOOKUP = ("lookup", {"id": 3})
+ORDER_TOOL = {"type": "function", "function": {
+    "name": "get_order_status", "description": "Get the current status of an order.",
+    "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}},
+                   "required": ["order_id"]}}}
 SCHEMA = {"type": "object", "properties": {"ok": {"const": True}},
           "required": ["ok"], "additionalProperties": False}
 MANUAL = """
@@ -102,7 +107,7 @@ def parse_stream(r):
     return message, finish, chunks[-1]["usage"]
 
 
-def completion(r, stream=False, tool=False, cache="miss"):
+def completion(r, stream=False, tool=None, cache="miss"):
     status(r)
     h = r.headers
     model = h["x-tomato-model"]
@@ -119,11 +124,17 @@ def completion(r, stream=False, tool=False, cache="miss"):
         message, finish, usage = choice["message"], choice["finish_reason"], body["usage"]
     require(message["role"] == "assistant", "missing assistant role")
     if tool:
+        name, arguments = tool
+        require(len(message.get("tool_calls") or []) == 1, f"expected one {name} call")
         item, = message["tool_calls"]
         fn = item["function"]
         require(finish == "tool_calls" and item["id"] and item["type"] == "function"
-                and fn["name"] == "lookup" and json.loads(fn["arguments"]) == {"id": 3},
-                "expected lookup(3)")
+                and fn["name"] == name, f"expected {name} call")
+        try:
+            actual = json.loads(fn["arguments"])
+        except (TypeError, ValueError):
+            raise Failure(f"invalid JSON arguments for {name}") from None
+        require(actual == arguments, f"wrong arguments for {name}")
     else:
         require(finish != "length", "output token limit reached")
         require(finish == "stop" and (message["content"] or "").strip(), "empty or incomplete answer")
@@ -321,13 +332,27 @@ async def grade(http, *, cache_only=False):
                 require("OK" in msg["content"].upper(), "expected OK")
                 out.append(check_primary(r, LITE))
 
+        for stream, mode in [(False, "JSON"), (True, "SSE")]:
+            with check(f"M1 auto get_order_status {mode}") as out:
+                question = "What is the status of order ORD-123? Reply only with its status."
+                r = await chat(question, model="auto", stream=stream, tools=[ORDER_TOOL])
+                msg = completion(r, stream=stream, tool=("get_order_status", {"order_id": "ORD-123"}))
+                out.append(evidence(r))
+                history = [{"role": "user", "content": question}, msg, {"role": "tool",
+                           "tool_call_id": msg["tool_calls"][0]["id"], "content": '{"status":"shipped"}'}]
+                reply = await chat(None, model="auto", stream=stream, messages=history, tools=[ORDER_TOOL])
+                answer = completion(reply, stream=stream)
+                out.append(evidence(reply))
+                require(not answer.get("tool_calls") and re.search(r"\bshipped\b", answer["content"], re.I),
+                        "expected final answer with shipped status")
+
         for provider in providers:
             primary = PRIMARY[provider]
             question = "Use lookup for order 3. Reply only with its status."
             with check(f"M1/M2 fail-provider={provider} SSE tools") as out:
                 r = await chat(question, model=primary, chaos=provider, stream=True,
                                tools=[TOOL], tool_choice="required")
-                msg = completion(r, stream=True, tool=True)
+                msg = completion(r, stream=True, tool=LOOKUP)
                 out.append(evidence(r))
                 require(r.headers["x-tomato-provider"] != provider and r.headers["x-tomato-fallback"] == "true",
                         "chaos did not switch providers")
@@ -342,7 +367,7 @@ async def grade(http, *, cache_only=False):
                 out.append("lookup(3) -> shipped, [DONE]")
             with check(f"M1 {provider} after chaos") as out:
                 r = await chat(question, model=primary, tools=[TOOL], tool_choice="required")
-                completion(r, tool=True)
+                completion(r, tool=LOOKUP)
                 out.append(evidence(r))
                 out.append(check_primary(r, primary))
 

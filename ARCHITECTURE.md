@@ -98,4 +98,6 @@ The admin cache diagnostic compares the latest 50 stored rows per team using SQL
 
 The public grader’s `--cache-only` mode uses three eval teams, adds a below-0.98 paraphrase and a changed action, and checks traces for every chat. The public grader reads through the final byte under its own 40-second timeout. It distinguishes an explicit in-band stream error from an HTTP error when verifying trace outcomes. G2 verifies an exact hit before concurrent replay because a fallback response cannot populate the cache. Its p95 sample includes only the 50 streaming hits.
 
+The full grader sends two order-status conversations to `POST /v1/chat/completions` with automatic routing and tool selection. One uses JSON and one uses SSE for both turns. After assembling any deltas, the grader verifies the requested order ID, echoes the assistant call and supplies a simulated shipped result linked by call ID. The final answer must mention shipped. These checks run separately from forced failover.
+
 Web, the agent, the worker’s evaluation client and the public grader use the same request budget in `tomato/config.py`. The worker applies it to one model and case invocation. A full comparison contains many such requests and can last longer.

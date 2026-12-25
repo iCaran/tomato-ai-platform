@@ -26,7 +26,7 @@ END = {"choices": [{"index": 0, "finish_reason": "tool_calls", "delta": {"tool_c
 
 def test_split_arguments_preserve_tool_metadata():
     r = stream(START, END, USAGE)
-    msg = grade.completion(r, stream=True, tool=True)
+    msg = grade.completion(r, stream=True, tool=grade.LOOKUP)
     call, = msg["tool_calls"]
     assert call["function"] == {"name": "lookup", "arguments": '{"id":3}'}
     assert call["extra_content"]["google"]["thought_signature"] == "fixture"
@@ -39,7 +39,70 @@ def test_split_arguments_preserve_tool_metadata():
 ])
 def test_bad_stream_cannot_pass(events):
     with pytest.raises(grade.Failure):
-        grade.completion(stream(*events), stream=True, tool=True)
+        grade.completion(stream(*events), stream=True, tool=grade.LOOKUP)
+
+
+def test_auto_order_status_round_trips(capsys):
+    requests = []
+    call = {"id": "order-call", "type": "function", "function": {
+        "name": "get_order_status", "arguments": '{"order_id":"ORD-123"}'}}
+
+    def handler(request):
+        if request.url.path == "/api/eval/team":
+            return httpx.Response(200, json={"api_key": str(uuid4())})
+        body = json.loads(request.content) if request.url.path == grade.CHAT else {}
+        if not body.get("tools"):
+            # A dashboard 404 would trigger the grader's trace publication retries.
+            return httpx.Response(401, headers={"x-tomato-trace-id": str(uuid4())})
+        requests.append(body)
+        first = len(body["messages"]) == 1
+        finish = "tool_calls" if first else "stop"
+        message = {"role": "assistant", "content": "" if first else "Shipped."}
+        if first:
+            message["tool_calls"] = [call]
+        if body["stream"]:
+            if first:
+                message["tool_calls"] = [{**call, "index": 0, "function": {
+                    "name": "get_order_status", "arguments": '{"order_id":'}}]
+            tail = {"tool_calls": [{"index": 0, "function": {"arguments": '"ORD-123"}'}}]} if first else {}
+            r = stream({"choices": [{"index": 0, "delta": message}]},
+                       {"choices": [{"index": 0, "delta": tail, "finish_reason": finish}]}, USAGE)
+        else:
+            r = httpx.Response(200, json={"object": "chat.completion", "model": grade.LITE, "id": "test",
+                "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": USAGE["usage"]})
+            r.headers.update({k: v for k, v in stream().headers.items() if k.startswith("x-tomato-")})
+        r.headers["x-tomato-trace-id"] = str(uuid4())
+        return r
+
+    async def run():
+        async with grade.GradeClient(base_url="https://test", transport=httpx.MockTransport(handler)) as client:
+            await grade.grade(client)
+
+    asyncio.run(run())
+    output = capsys.readouterr().out
+    assert [r["stream"] for r in requests] == [False, False, True, True]
+    for body in requests:
+        assert body["model"] == "auto" and "tool_choice" not in body
+        tool, = body["tools"]
+        assert tool["type"] == "function" and tool["function"]["name"] == "get_order_status"
+        assert tool["function"]["parameters"] == {
+            "type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]}
+    for mode, first, second in zip(("JSON", "SSE"), requests[::2], requests[1::2]):
+        assert f"PASS M1 auto get_order_status {mode}" in output
+        user, = first["messages"]
+        assert user["role"] == "user" and "ORD-123" in user["content"] and "status" in user["content"]
+        assert second["messages"] == [user, {"role": "assistant", "content": "", "tool_calls": [call]},
+                                      {"role": "tool", "tool_call_id": "order-call", "content": '{"status":"shipped"}'}]
+
+
+@pytest.mark.parametrize("name,args", [("lookup", '{"order_id":"ORD-123"}'),
+                                       ("get_order_status", "{"), ("get_order_status", '{"order_id":123}')])
+def test_reject_wrong_order_call(name, args):
+    call = {"index": 0, "id": "call", "type": "function", "function": {"name": name, "arguments": args}}
+    r = stream({"choices": [{"index": 0, "finish_reason": "tool_calls",
+                             "delta": {"role": "assistant", "tool_calls": [call]}}]}, USAGE)
+    with pytest.raises(grade.Failure, match="get_order_status"):
+        grade.completion(r, stream=True, tool=("get_order_status", {"order_id": "ORD-123"}))
 
 
 def test_quota_fallback_requires_evidence_and_same_provider():
@@ -62,7 +125,7 @@ def test_wrong_reason_and_charged_cache_hit_fail():
     r = stream(START, END, USAGE)
     r.headers["x-tomato-cache"] = "hit"
     with pytest.raises(grade.Failure):
-        grade.completion(r, stream=True, tool=True, cache="hit")
+        grade.completion(r, stream=True, tool=grade.LOOKUP, cache="hit")
 
 
 def test_only_known_limit_reasons_are_printed():
@@ -74,7 +137,7 @@ def test_only_known_limit_reasons_are_printed():
 
 def test_trace_with_unsettled_hold_is_flagged():
     r = stream(START, END, USAGE)
-    grade.completion(r, stream=True, tool=True)
+    grade.completion(r, stream=True, tool=grade.LOOKUP)
     trace = str(uuid4())
     r.headers["x-tomato-trace-id"] = trace
     r.extensions["stream"] = True

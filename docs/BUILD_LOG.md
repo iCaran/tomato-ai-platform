@@ -375,3 +375,9 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Railway deployed 9ac6001 to web, worker and agent. Both public health endpoints returned 200.
 - **What to check yourself** — Compare the classifier spend for a default eval team and a best_quality team with blocked topics.
 - Changed hosted `refund-agent` (team 22) from `cheapest` to `gemini_first` via admin PATCH and confirmed by GET. One chat without an order number ran no tools. After a console encoding error, I reopened the [dashboard trace](https://web-production-06108bec.up.railway.app/dashboard/8988a6ef-816b-4af2-aae5-2e79ba96a4be) in UTF-8. Check Team 22, Provider gemini, Fallback False and HTTP 200.
+
+## AccioJob order status grader
+
+- Added separate JSON and SSE checks for automatic tool selection. Both use ORD-123 so a numeric argument cannot pass. They replay the assistant call with a simulated shipped result and verify the answer. Existing lookup failover checks remain separate.
+- The first mock returned 404 for dashboard traces and triggered publication retries. Returning 401 for unrelated requests removed that delay. Python 3.12 passed 252 local tests with 19 integration tests deselected.
+- **What to check yourself** — In the single Step 15 live run, look for both M1 auto get_order_status checks and their two trace IDs each. No live grader run was made here.

@@ -27,6 +27,7 @@ The [five consecutive hosted runs](docs/LIVE_GRADE.md) of [grade.py](scripts/gra
 | --- | --- | --- |
 | Contract and team keys | Working | Health, provider list, team creation and bearer rejection passed during grading. |
 | M1 Chat, streams and tools | Partial | Both forced failovers passed 5/5. Gemini recovery passed 3/5 after real throttling. One separate Gemini stream was interrupted. |
+| M1 AccioJob order status | Pending live run | With `model: "auto"`, the grader checks `get_order_status` and its JSON string field `order_id`, then sends the tool result and checks the final answer in both non-streaming and streaming modes. |
 | M2 Routing and recovery | Working | Tests cover Gemini-first routing and both forced failovers. Live breaker recovery needs a separate check. |
 | M3 Limits | Working | INR, token and RPM checks passed. |
 | M4 Semantic cache | Working | [Focused rerun](docs/BUILD_LOG.md#live-cache-grade) passed exact and semantic replay, isolation, changed facts and changed intent. The five older semantic checks failed when entries lacked vectors. |
