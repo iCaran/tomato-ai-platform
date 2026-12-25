@@ -402,3 +402,4 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Retried the edit with UTF-8 after Windows decoding failed. Python 3.12 passed 252 tests locally with 19 integration tests deselected. Added mixed and empty dashboard cases for Postgres CI. Left gateway and demo permissions unchanged. Skipped the live grader.
 - **What to check yourself** — Compare the two cards with recent traces and inspect any throttled retries alongside their ledger records.
 - CI caught a missing created_at default on the temporary usage table. Copied column defaults and reran local tests (252 passed). The hosted default and one-hour dashboards returned 200 with both cards, and anonymous access returned 401.
+- The mixed-rate assertion then failed. Created both temporary tables before the empty dashboard query so its prepared statement resolves the test ledger from the start. Kept expected rates unchanged. Passed 20 local service and prompt tests.
