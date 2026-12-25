@@ -27,7 +27,7 @@ def test_dashboard_windows(monkeypatch):
                 empty = (await client.get("/dashboard")).text
                 assert "No traces yet" in empty
                 assert "Server error rate<b>—" in empty and "Rejected by policy<b>—" in empty
-                await pool.execute("CREATE TEMP TABLE request_usage (LIKE public.request_usage)")
+                await pool.execute("CREATE TEMP TABLE request_usage (LIKE public.request_usage INCLUDING DEFAULTS)")
                 await pool.execute("""INSERT INTO traces
                     SELECT gen_random_uuid(), now(), 1, code, n, 0, 0, false,
                            jsonb_build_object('outcome', outcome, 'provider', 'groq', 'cache', 'miss', 'fallback', false)
