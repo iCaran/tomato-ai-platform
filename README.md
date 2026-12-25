@@ -19,24 +19,26 @@ FastAPI validation failures return HTTP 422 with a generic message and top-level
 
 ## Feature status
 
-The [five consecutive hosted runs](docs/LIVE_GRADE.md) of [grade.py](scripts/grade.py) passed **165/180** checks. All 370 chat traces were available. The slowest exchange took 12.223 seconds. Public eval hooks are off. The results precede the follow-up grader and timeout changes.
+Public eval hooks are enabled on the hosted instance during the competition’s evaluation. Each team gets a ₹5 chat budget by default, capped at ₹25. Chat reservations and embedding allowances share a ₹50 limit per UTC day across all public teams. See [Public eval](#public-eval).
 
 **Working** covers the checks listed below. **Partial** marks a failed check or incomplete [spec](docs/SPEC.md) coverage. **Not built** means the feature is absent. The grader lists manual checks separately.
 
 | Feature | Status | Evidence and limits |
 | --- | --- | --- |
+| Final live grader | **38/38 passed** | [25 Dec, commit `d21ce9a`](docs/BUILD_LOG.md#final-submission-verification) · 99 unique chat traces across seven eval teams. |
+| Historical live grader | 165/180 passed | [Five earlier runs](docs/LIVE_GRADE.md) before the grader and timeout changes. All 370 chat traces were available. |
 | Contract and team keys | Working | Health, provider list, team creation and bearer rejection passed during grading. |
-| M1 Chat, streams and tools | Partial | Both forced failovers passed 5/5. Gemini recovery passed 3/5 after real throttling. One separate Gemini stream was interrupted. |
-| M1 AccioJob order status | Pending live run | With `model: "auto"`, the grader checks `get_order_status` and its JSON string field `order_id`, then sends the tool result and checks the final answer in both non-streaming and streaming modes. |
+| M1 Chat, streams and tools | Partial | Both forced failovers passed the final run. Historically, Gemini recovery passed 3/5 after throttling and one separate stream was interrupted. |
+| M1 AccioJob order status | Working | With `model: "auto"`, both JSON and SSE passed the full `get_order_status` round trip, including the string `order_id` and final shipped answer. |
 | M2 Routing and recovery | Working | Tests cover Gemini-first routing and both forced failovers. Live breaker recovery needs a separate check. |
 | M3 Limits | Working | INR, token and RPM checks passed. |
 | M4 Semantic cache | Working | [Focused rerun](docs/BUILD_LOG.md#live-cache-grade) passed exact and semantic replay, isolation, changed facts and changed intent. The five older semantic checks failed when entries lacked vectors. |
-| M5 Guardrails | Partial | Both repair checks passed 4/5. Topic, PII, JSON Schema and impossible-schema checks passed 5/5. |
+| M5 Guardrails | Partial | Topic, PII, schema and repair checks passed the final run. Historically, each repair check passed 4/5. |
 | M6 Prompts and evaluations | Working | Live variables, missing-variable rejection and published comparison passed. Promotion is a manual check. |
-| M7 Traces and dashboard | Partial | Dashboard passed 5/5. Trace checks passed 3/5. Three new holds and the earlier hold for `647d94e1-c9ec-45d8-9404-ad2641206836` need billing review. |
+| M7 Traces and dashboard | Partial | The dashboard and all 99 chat traces passed the final run. Four historical holds still need billing review, including `647d94e1-c9ec-45d8-9404-ad2641206836`. |
 | M8 Refund desk | Working | Separate live tests covered duplicate refunds, review, rejection and trace links. |
 | G1 Admin UI | Partial | Admins can inspect traces and promote prompts. Team and key management use the API. |
-| G2 Concurrent streams | Partial | Ten uncached requests passed 5/5. The cached burst passed 3/5 and again in the focused rerun. Uncached p95 excluding provider time is unmeasured. |
+| G2 Concurrent streams | Partial | Ten mixed uncached requests passed. Server p95 was 272.53 ms for 50 cached streams. Uncached p95 excluding provider time is unmeasured. |
 | Bonus Hindi PII | Partial | The grader's mixed-script example passed. Dedicated Hindi handling was not built. |
 | Bonus MCP server | Not built | No MCP endpoint. |
 
@@ -140,7 +142,7 @@ Run `python -m scripts.cache_scores` with `GEMINI_API_KEY` to measure or resume.
 
 ### Public eval
 
-**Public eval hooks are normally off.** With `ENABLE_EVAL_HOOKS=true`, anyone can create an eval team. Chat reservations and embedding allowances share one UTC daily spend limit across all public teams (`EVAL_DAILY_INR`, ₹50 by default).
+The hosted instance uses `ENABLE_EVAL_HOOKS=true`, so anyone can create an eval team. The shared daily limit is `EVAL_DAILY_INR=50`. Local Compose defaults to disabled hooks.
 
 [GET /api/eval/providers](https://web-production-06108bec.up.railway.app/api/eval/providers) lists provider names. `POST /api/eval/team` returns only `api_key`. Turning the flag off hides both routes and disables issued eval keys. Existing teams retain their settings if hooks reopen.
 
@@ -162,11 +164,13 @@ Only single-choice text and local functions are allowed. Output defaults to 1,02
 2. Export `BASE_URL` as the web origin in the shell. Run `python scripts/grade.py` with Python 3.12 and httpx. It uses only that origin, the issued keys and the published read-only demo login. It ignores local credential files. The refund-intent seed and a completed comparison must be available.
 3. Inspect PASS and FAIL lines, trace IDs and the printed manual checklist. Any failed check exits nonzero.
 
-For a focused run use `python scripts/grade.py --cache-only` with the same origin. This creates three persistent eval teams and runs the cold, exact, semantic, isolation, changed fact, JSON repair, cached stream and trace checks. It also probes rows 11 and 58 of the benchmark. Disable eval hooks again after grading and verify both public routes return 404.
+For a focused run use `python scripts/grade.py --cache-only` with the same origin. This creates three persistent eval teams and runs the cold, exact, semantic, isolation, changed fact, JSON repair, cached stream and trace checks. It also probes rows 11 and 58 of the benchmark. Hosted eval hooks stay enabled until competition results on 11 Jan.
 
 The ten-request burst mixes uncached streams and ordinary completions. A separate burst replays 50 concurrent streams on a warmed key and reports nearest-rank p95 when the trace check passes with 50 cached load traces. This measures the cached path only. Measuring live provider overhead requires separate timing inside the gateway.
 
 ### Hosted concurrency results
+
+The [final live run](docs/BUILD_LOG.md#final-submission-verification) on `d21ce9a` measured **272.53 ms** server p95 across 50 cached streams.
 
 The [focused cache grade](docs/BUILD_LOG.md#live-cache-grade) on `b7addc5` passed 15/15 checks. All 50 concurrent cached streams returned identical text with zero usage. Server p95 was **515.14 ms** across those 50 traces. This run did not measure uncached requests under load.
 

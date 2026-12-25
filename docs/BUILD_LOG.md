@@ -389,3 +389,9 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Reviewed all six Working rows against the code. A separate visitor session issued one mock refund, prevented a duplicate, escalated a large order and rejected an expired one. All six trace links opened with the demo login. Changed intent has earlier focused coverage. Live breaker recovery and prompt promotion remain manual.
 - The README still describes hooks as off and order status as pending. The history scan also found a privacy concern in commit metadata. Reported these findings without editing application code or rewriting history. The three private paths were absent from Git.
 - **What to check yourself** — Review the submission wording and Git identity settings, monitor eval spend while hooks are open and review the grader’s remaining manual checks.
+
+## Submission documentation refresh
+
+- The README still described disabled hooks and a pending order-status check. Updated the hosted caps and 11 Jan timeline, separated final and historical results and kept earlier failures visible because one passing run cannot establish reliability.
+- ARCHITECTURE.md matched the recorded deployment. Python 3.12 passed 252 local tests with 19 integration tests deselected. Used the recorded final run without rerunning the live grader.
+- **What to check yourself** — Review the feature ratings and monitor shared eval spend until results.
