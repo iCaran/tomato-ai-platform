@@ -403,3 +403,9 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - **What to check yourself** — Compare the two cards with recent traces and inspect any throttled retries alongside their ledger records.
 - CI caught a missing created_at default on the temporary usage table. Copied column defaults and reran local tests (252 passed). The hosted default and one-hour dashboards returned 200 with both cards, and anonymous access returned 401.
 - The mixed-rate assertion then failed. Created both temporary tables before the empty dashboard query so its prepared statement resolves the test ledger from the start. Kept expected rates unchanged. Passed 20 local service and prompt tests.
+
+## Local documentation exclusion
+
+- Added a single root-relative ignore rule for a local Markdown file so other documentation stays trackable. No application behavior changed.
+- No failure occurred. Verified the exclusion with Git. Python 3.12 passed 252 tests with 19 integration tests deselected and one warning.
+- **What to check yourself** — Run `git status --ignored --short docs` and confirm the local file has the ignored marker.
