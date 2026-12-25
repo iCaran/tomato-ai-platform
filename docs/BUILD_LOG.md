@@ -381,3 +381,11 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Added separate JSON and SSE checks for automatic tool selection. Both use ORD-123 so a numeric argument cannot pass. They replay the assistant call with a simulated shipped result and verify the answer. Existing lookup failover checks remain separate.
 - The first mock returned 404 for dashboard traces and triggered publication retries. Returning 401 for unrelated requests removed that delay. Python 3.12 passed 252 local tests with 19 integration tests deselected.
 - **What to check yourself** — In the single Step 15 live run, look for both M1 auto get_order_status checks and their two trace IDs each. No live grader run was made here.
+
+## Final submission verification
+
+- Enabled public eval hooks on Railway web and left them enabled for grading. Provider discovery changed from 404 to 200. The landing page, both public health checks and the read-only dashboard login passed. Anonymous dashboard access returned 401.
+- Ran the full live grader once on `d21ce9a`. All 38 checks passed, including both automatic order-status round trips. It created seven eval teams, found 99 unique chat traces and measured a server p95 of 272.53 ms across 50 cached streams. [CI passed](https://github.com/iCaran/tomato-ai-platform/actions/runs/51774924829). Python 3.12 passed 252 tests locally with 19 integration tests deselected.
+- Reviewed all six Working rows against the code. A separate visitor session issued one mock refund, prevented a duplicate, escalated a large order and rejected an expired one. All six trace links opened with the demo login. Changed intent has earlier focused coverage. Live breaker recovery and prompt promotion remain manual.
+- The README still describes hooks as off and order status as pending. The history scan also found a privacy concern in commit metadata. Reported these findings without editing application code or rewriting history. The three private paths were absent from Git.
+- **What to check yourself** — Review the submission wording and Git identity settings, monitor eval spend while hooks are open and review the grader’s remaining manual checks.
