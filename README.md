@@ -39,7 +39,7 @@ Public eval hooks are enabled on the hosted instance during the competition’s 
 | M8 Refund desk | Working | Separate live tests covered duplicate refunds, review, rejection and trace links. |
 | G1 Admin UI | Partial | Admins can inspect traces and promote prompts. Team and key management use the API. |
 | G2 Concurrent streams | Partial | Ten mixed uncached requests passed. Server p95 was 272.53 ms for 50 cached streams. Uncached p95 excluding provider time is unmeasured. |
-| Bonus Hindi PII | Partial | Hindi and mixed-script redaction passes local tests. Hosted verification pending. |
+| Bonus Hindi PII | Working | [Live Gemini echo](docs/BUILD_LOG.md#hindi-pii-redaction) masked phone, spaced Aadhaar, PAN and email while preserving the Hindi order number and amount. |
 | Bonus MCP server | Not built | No MCP endpoint. |
 
 ## AI usage log

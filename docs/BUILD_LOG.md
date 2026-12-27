@@ -416,3 +416,14 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - A twelve-digit Aadhaar beginning with ९१७ can look like a phone with country code 91. Explicit आधार now resolves that ambiguity. Order labels take priority over नंबर so long order IDs keep their original digits.
 - Added 17 text cases and one gateway test covering nested tools, trace metadata, cache bypass and logs. Kept the bonus Partial pending the focused live check.
 - **What to check yourself** — Compare the original order digits with the provider echo and confirm that the phone and Aadhaar became placeholders.
+
+Python 3.12 passed 270 tests locally with 19 integration tests deselected. After Railway deployed `e84ee71`, the focused check pinned `gemini-3.5-flash-lite`. All five requests returned HTTP 200 with fallback false. The tool round trip used two requests. No full grader run.
+
+| Case | Live output |
+| --- | --- |
+| Chat | `OK` |
+| Tool | `lookup` with `{"id":3}`, then `shipped` |
+| English | `Phone [PHONE], aadhaar [AADHAAR], PAN [PAN], email [EMAIL], order ID 1234567890.` |
+| Hindi | `फोन [PHONE], आधार [AADHAAR], पैन [PAN], ईमेल [EMAIL], ऑर्डर नंबर १२३४५६७८९०, राशि ₹५००।` |
+
+The Hindi request included a Devanagari phone, spaced Aadhaar, mixed-script PAN and spaces around the email's @ sign. Trace `74226d98-4421-4572-8443-4f92cab3d309` identifies the successful echo. This result supports marking the Hindi bonus Working.
