@@ -409,3 +409,10 @@ Privacy checks found gaps. Findings were reported privately and no runtime chang
 - Added a single root-relative ignore rule for a local Markdown file so other documentation stays trackable. No application behavior changed.
 - No failure occurred. Verified the exclusion with Git. Python 3.12 passed 252 tests with 19 integration tests deselected and one warning.
 - **What to check yourself** — Run `git status --ignored --short docs` and confirm the local file has the ignored marker.
+
+## Hindi PII redaction
+
+- Added a matching copy with ASCII digits and Hindi and English cues to the shared redactor. Kept routing, tracing, logging and cache code unchanged because they already share the cleaned request or omit message bodies.
+- A twelve-digit Aadhaar beginning with ९१७ can look like a phone with country code 91. Explicit आधार now resolves that ambiguity. Order labels take priority over नंबर so long order IDs keep their original digits.
+- Added 17 text cases and one gateway test covering nested tools, trace metadata, cache bypass and logs. Kept the bonus Partial pending the focused live check.
+- **What to check yourself** — Compare the original order digits with the provider echo and confirm that the phone and Aadhaar became placeholders.

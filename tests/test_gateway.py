@@ -676,6 +676,55 @@ def test_bad_schema(setup):
     assert not calls
 
 
+@pytest.mark.parametrize("line,expected", [
+    ("मेरा फोन है ९८७६५ ४३२१०।", "मेरा फोन है [PHONE]।"),
+    ("मोबाइल नंबर: +९१ ९८७६५-४३२१०", "मोबाइल नंबर: [PHONE]"),
+    ("नंबर१२३४५६७८", "नंबर[PHONE]"),
+    ("आधार नंबर ९१७६ ५४३२ १०९८", "आधार नंबर [AADHAAR]"),
+    ("आधार ९१७६५४३२१०९८", "आधार [AADHAAR]"),
+    ("पैन: ABCDE  १२३४ F", "पैन: [PAN]"),
+    ("ईमेल है isha२ @ example.in", "ईमेल है [EMAIL]"),
+    ("मेरा phone १२३४५६७८", "मेरा phone [PHONE]"),
+    ("Mobile नंबर १२३४ 5678 ९०१२", "Mobile नंबर [PHONE]"),
+    ("ये number: १२३४५६७८", "ये number: [PHONE]"),
+    ("Aadhaar है ९१७६54321098", "Aadhaar है [AADHAAR]"),
+    ("मेरा PANabcde१२३४f", "मेरा PAN[PAN]"),
+    ("email: test @ example.in है", "email: [EMAIL] है"),
+    ("संपर्क ९१७८९०१२३४५६", "संपर्क [PHONE]"),
+    ("ऑर्डर नंबर ९८७६५४३२१०, राशि १२३४५६७८९०.५०", "ऑर्डर नंबर ९८७६५४३२१०, राशि १२३४५६७८९०.५०"),
+    ("ऑर्डर ID 123456789012 का १२३४५६७८९० रुपये", "ऑर्डर ID 123456789012 का १२३४५६७८९० रुपये"),
+    ("order नंबर है १२३४५६७८९०, फोन ८७६५४३२१०९, ₹९८७६५४३२१०",
+     "order नंबर है १२३४५६७८९०, फोन [PHONE], ₹९८७६५४३२१०"),
+])
+def test_hindi_redaction(line, expected):
+    assert gateway.guards.redact(line) == expected
+
+
+def test_hindi_gateway(setup, caplog, monkeypatch):
+    client, state = setup
+    lookup = AsyncMock()
+    monkeypatch.setattr(gateway.cache, "lookup", lookup)
+    calls = mock_replies(state, "ok", "ok")
+    user = {"role": "user", "content": "फोन ९८७६५४३२१०"}
+    args = json.dumps({"आधार": "९१७६ ५४३२ १०९८", "ऑर्डर आईडी": "१२३४५६७८९०"})
+    history = [user, {"role": "assistant", "tool_calls": [{"id": "call", "type": "function",
+               "function": {"name": "lookup", "arguments": args}}]},
+               {"role": "tool", "tool_call_id": "call",
+                "content": '{"मोबाइल":"८७६५४३२१०९","फोन":87654321,"राशि":1234567890}'}]
+    for messages in ([user], history):
+        assert client.post(CHAT, json={**BODY, "messages": messages}).status_code == 200
+    lookup.assert_not_awaited()
+    trace = state.traces.get_nowait()
+    assert trace["prompt_sha256"] == hashlib.sha256("फोन [PHONE]".encode()).hexdigest()
+    assert calls[0]["messages"][0]["content"] == "फोन [PHONE]"
+    _, assistant, result = calls[1]["messages"]
+    assert json.loads(assistant["tool_calls"][0]["function"]["arguments"]) == {
+        "आधार": "[AADHAAR]", "ऑर्डर आईडी": "१२३४५६७८९०"}
+    assert json.loads(result["content"]) == {"मोबाइल": "[PHONE]", "फोन": "[PHONE]", "राशि": 1234567890}
+    recorded = str((trace, state.traces.get_nowait(), limits.reserve.await_args_list, caplog.text))
+    assert all(value not in recorded for value in ("९८७६५", "९१७६", "८७६५४"))
+
+
 def test_mixed_redaction_offsets():
     line = ("m5-canary@example.org | +91 91234-56789 | +1 (202) 555-0148 | "
             "2345 6789-0123 | ABCDE1234F | ORD-9876543210 | INR 123456789012")

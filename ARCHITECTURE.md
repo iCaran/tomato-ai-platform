@@ -56,7 +56,9 @@ With eval hooks enabled, `EvalOptions` defaults to 60 RPM, 100,000 lifetime toke
 
 Web applies [schema.sql](tomato/schema.sql) at startup. The services use plain SQL through asyncpg.
 
-The shared redactor masks provider key patterns and Bearer credentials before tracing. Web queues only a character count and SHA-256 of the redacted final user text as message metadata. Startup removes the legacy `prompt` field from trace JSON. A Postgres trigger strips it from delayed events, even if an older worker writes them during deployment.
+The shared redactor scans message content, tool arguments and results, including escaped JSON. It translates ०–९ to 0–9 in a matching copy. Each digit occupies one code point, so match offsets select the original spans and leave unrelated digits unchanged. Hindi and English cues distinguish phones from ambiguous twelve-digit Aadhaar values and allow spaced PAN and email forms. Order and amount labels take precedence over a generic नंबर or number. Provider keys and Bearer credentials are also masked.
+
+Any changed request bypasses cache key generation and storage. Policy checks, provider calls and usage reservations receive the cleaned body. Logs omit request bodies. Web queues only a character count and SHA-256 of the redacted final user text as message metadata. Startup removes the legacy `prompt` field from trace JSON. A Postgres trigger strips it from delayed events, even if an older worker writes them during deployment.
 
 | Store | Relationships and purpose |
 | --- | --- |

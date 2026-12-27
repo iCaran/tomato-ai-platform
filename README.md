@@ -39,7 +39,7 @@ Public eval hooks are enabled on the hosted instance during the competition’s 
 | M8 Refund desk | Working | Separate live tests covered duplicate refunds, review, rejection and trace links. |
 | G1 Admin UI | Partial | Admins can inspect traces and promote prompts. Team and key management use the API. |
 | G2 Concurrent streams | Partial | Ten mixed uncached requests passed. Server p95 was 272.53 ms for 50 cached streams. Uncached p95 excluding provider time is unmeasured. |
-| Bonus Hindi PII | Partial | The grader's mixed-script example passed. Dedicated Hindi handling was not built. |
+| Bonus Hindi PII | Partial | Hindi and mixed-script redaction passes local tests. Hosted verification pending. |
 | Bonus MCP server | Not built | No MCP endpoint. |
 
 ## AI usage log
@@ -216,7 +216,9 @@ The gateway tries to queue one event when each chat handler exits. A full queue,
 
 ## M5 guardrails
 
-The gateway applies pattern-based redaction to chat input before policy checks and provider attempts, including nested JSON strings and tool history. It masks `sk-`, `AIza`, `gsk_` keys and Bearer credentials. Use explicit order IDs (`ORD-`, `order_id`) and amount labels or currencies for long business numbers. Unlabelled digit strings can be ambiguous. The usage ledger stores metadata only. Web startup removes legacy message previews from traces. Redaction can miss sensitive values. Use synthetic data for the demo.
+The gateway applies pattern-based redaction to chat input before policy checks and provider attempts, including nested JSON strings, tool arguments and tool results. It masks `sk-`, `AIza`, `gsk_` keys and Bearer credentials. The usage ledger stores metadata only. Web startup removes legacy message previews from traces.
+
+The matcher reads Devanagari and ASCII digits together. It recognizes फोन, मोबाइल, नंबर, आधार, पैन and ईमेल alongside phone, mobile, number, aadhaar, pan and email. For example, `ऑर्डर नंबर १२३४५६७८९०, फोन ९८७६५४३२१०` becomes `ऑर्डर नंबर १२३४५६७८९०, फोन [PHONE]`. Label long business numbers with an order ID prefix, amount label or currency such as `ORD-`, `order_id`, `ऑर्डर आईडी`, `राशि` or `₹`. Unlabelled numbers can be ambiguous. Redaction can miss sensitive values. Use synthetic data for the demo.
 
 Teams with blocked topics get a case-insensitive keyword check and then a classifier using the effective route policy on misses. An inconclusive classifier stops the request. A match returns HTTP 400 with `error.code=blocked_topic`.
 

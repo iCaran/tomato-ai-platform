@@ -9,48 +9,84 @@ from jsonschema.exceptions import SchemaError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
+DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 CREDENTIAL = re.compile(r"(?i:\bbearer[ \t]+)[a-zA-Z0-9._~+/-]+=*|(?:\bsk-|AIza|gsk_)[a-zA-Z0-9_-]+")
+LABEL = r"""(?:\s+(?:is|है)(?!\w))?[\s"'#:=_-]*"""
+CUED_EMAIL = re.compile(r"(?i)(?<!\w)(?:ईमेल|email)(?=[\s:=])" + LABEL + r"([\w.%+'-]{1,64}\s*@\s*[\w-]+(?:\.[\w-]+)+)")
+CUED_PAN = re.compile(r"(?i)(?<!\w)(?:पैन|pan)(?:\s*(?:नंबर|number))?" + LABEL + r"([a-z]{5}[ -]*\d{4}[ -]*[a-z])\b")
 EMAIL = re.compile(r"[\w.%+'-]{1,64}@[\w-]+(?:\.[\w-]+)+")
 PAN = re.compile(r"(?i)\b[a-z]{5}[ -]?\d{4}[ -]?[a-z]\b")
 # Prefer complete Indian groups before a second number. A greedy international
 # match could otherwise consume the first four digits of the next Aadhaar.
 NUMBER = re.compile(r"""
     (?<!\w)
+    (?:(?P<cue>आधार|aadhaar|फोन|मोबाइल|phone|mobile|नंबर|number)
+       (?:\s*(?:नंबर|number))?""" + LABEL + r""")?
+    (?P<number>
     (?:
         (?: (?:\+?91[ -]?|0)?\d{5}[ -]?\d{5} | \d{4}[ -]?\d{4}[ -]?\d{4} )
         (?=\s+\d(?:[ -]?\d){7})
       | (?:\+|00)?\(?\d(?:[\s().-]{0,4}\d){7,14}
     )
-    (?!\w)
-""", re.X)
+    )(?!\w)
+""", re.X | re.I)
 BUSINESS = re.compile(
-    r'(?ix)(?:\bord(?:er)?[ _-]*(?:id|no\.?|number)?|\b(?:amount|total|price|inr|rs\.?|usd|eur)|[₹$€£])'
-    r"""(?:\s+is)?[\s"'#:=_-]*$"""
+    r'(?ix)(?:[₹$€£]|(?<!\w)(?:(?:ord(?:er)?|ऑर्डर|आर्डर)(?:\s+का)?[ _-]*'
+    r'(?:id|आईडी|आइडी|no\.?|number|नंबर|नम्बर|संख्या|क्रमांक)?'
+    r'|amount|total|price|inr|rs\.?|usd|eur|राशि|रकम|कीमत|कुल|रुपये|रुपए|रु\.?))'
+    + LABEL + r'$'
 )
 
 
 def redact_text(text, field=""):
+    # Translation is one-to-one. Always copy untouched spans from the original,
+    # even when a later pattern matches the same line as a business number.
+    view = text.translate(DIGITS)
+
+    def mask(pattern, token, group=0):
+        nonlocal text, view
+        parts, end = [], 0
+        for match in pattern.finditer(view):
+            start, stop = match.span(group)
+            parts.extend((text[end:start], token(match) if callable(token) else token))
+            end = stop
+        if parts:
+            text = "".join(parts) + text[end:]
+            view = text.translate(DIGITS)
+
     def replace(match):
-        value = match.group()
+        start, end = match.span("number")
+        value = match["number"]
         digits = re.sub(r"\D", "", value)
-        before = text[max(0, match.start()-48):match.start()]
-        after = text[match.end():match.end()+24]
+        before = text[max(0, start-48):start]
+        after = text[end:end+24]
+        label = before if before.strip() else field
+        if not value.startswith("+") and BUSINESS.search(label):
+            return text[start:end]
+        cue = (match["cue"] or label.strip()).lower()
+        if cue in ("आधार", "aadhaar") and len(digits) == 12:
+            return "[AADHAAR]"
+        if cue in ("फोन", "मोबाइल", "phone", "mobile"):
+            return "[PHONE]"
         if not value.startswith("+") and (
-            BUSINESS.search(before) or (not before.strip() and BUSINESS.search(field))
-            or re.match(r"(?i)\s*(?:inr|usd|eur|rupees|rs)\b(?![\s.:]+\d)", after)
+            re.match(r"(?i)\s*(?:inr|usd|eur|rupees|rs|रुपये|रुपए|रु)(?!\w)(?![\s.:]+\d)", after)
         ):
-            return value
+            return text[start:end]
         if len(digits) == 12 and not value.startswith(("+", "00")) and not (
             digits.startswith("91") and digits[2] in "6789" and not re.fullmatch(r"\d{4}[ -]\d{4}[ -]\d{4}", value)
         ):
             return "[AADHAAR]"
         if len(digits) >= 10 or value.startswith(("+", "00")):
             return "[PHONE]"
-        return value
+        return "[PHONE]" if cue in ("नंबर", "number") else text[start:end]
 
-    text = CREDENTIAL.sub("[API_KEY]", text)
-    text = PAN.sub("[PAN]", EMAIL.sub("[EMAIL]", text))
-    return NUMBER.sub(replace, text)
+    mask(CREDENTIAL, "[API_KEY]")
+    mask(CUED_EMAIL, "[EMAIL]", 1)
+    mask(EMAIL, "[EMAIL]")
+    mask(CUED_PAN, "[PAN]", 1)
+    mask(PAN, "[PAN]")
+    mask(NUMBER, replace, "number")
+    return text
 
 
 def redact(value, field=""):
@@ -58,7 +94,7 @@ def redact(value, field=""):
         return {redact_text(k): redact(v, k) for k, v in value.items()}
     if isinstance(value, list):
         return [redact(v, field) for v in value]
-    if isinstance(value, (int, float)) and value >= 10**9:
+    if isinstance(value, (int, float)) and value >= 10**7:
         cleaned = redact_text(str(value), field)
         return value if cleaned == str(value) else cleaned
     if not isinstance(value, str):
